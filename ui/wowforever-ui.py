@@ -25,6 +25,8 @@ ACTIONS = {
     "addons":  ["addons"],
     "update":  ["update"],
     "install": ["install"],
+    "use":     ["use"],
+    "log":     ["log"],
 }
 
 

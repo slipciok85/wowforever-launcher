@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.8"
+VERSION="1.4.9"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -550,6 +550,27 @@ game_running() { [[ -n "$(prefix_pids "$GAME_RX")" ]]; }
 bnet_running() { [[ -n "$(prefix_pids 'Battle\.net\.exe')" ]]; }
 any_running()  { [[ -n "$(prefix_pids)" ]]; }
 
+is_forever_dir() {   # is $1 the WoW Forever flavour folder of a WoW install?
+    local d="$1" n; n="${d##*/}"; n="${n,,}"
+    [[ -d "$d" && -f "$(dirname "$d")/.build.info" ]] || [[ -d "$d" && "$n" == *forever* ]] || return 1
+    [[ "$n" == *forever* ]] && return 0
+    grep -qiE 'forever|wowf' "$d/.flavor.info" 2>/dev/null
+}
+
+find_game_everywhere() {   # look for WoW Forever in the prefix, ~/Games and other drives
+    local root d
+    {
+        find "$PREFIX/drive_c" -maxdepth 6 -name windows -prune -o -type f -name .build.info -print 2>/dev/null
+        [[ -d "$HOME/Games" ]] && find "$HOME/Games" -maxdepth 8 -name windows -prune -o -type f -name .build.info -print 2>/dev/null
+        while IFS= read -r root; do
+            find "$root" -maxdepth 8 \( -name windows -o -name '.Trash*' -o -name lost+found -o -name shadercache \) -prune -o \
+                 -type f -name .build.info -print 2>/dev/null
+        done < <(mount_roots)
+    } | while IFS= read -r f; do
+        for d in "$(dirname "$f")"/_*_; do is_forever_dir "$d" && { printf '%s\n' "$d"; break 2; }; done
+    done | head -n1
+}
+
 find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the config
     [[ -n "$GAME_DIR" && -d "$GAME_DIR" ]] && { printf '%s' "$GAME_DIR"; return 0; }
     [[ -d "$PREFIX/drive_c" ]] || return 1
@@ -776,6 +797,13 @@ install_self() {   # copy this script to ~/.local/bin/wowforever
     fi
 }
 
+mount_roots() {   # other drives (Bazzite/Fedora mount them under /run/media or /var/mnt)
+    local u d; u="$(id -un)"
+    for d in /run/media/"$u"/* /media/"$u"/* /var/mnt/* /mnt/* /run/mnt/*; do
+        [[ -d "$d" && -r "$d" ]] && printf '%s\n' "$d"
+    done
+}
+
 find_existing_bnet() {   # prefixes elsewhere that already contain Battle.net (one per line)
     local root
     for root in "$HOME/Games" \
@@ -787,7 +815,16 @@ find_existing_bnet() {   # prefixes elsewhere that already contain Battle.net (o
         [[ -d "$root" ]] || continue
         find "$root" -maxdepth 7 \( -name windows -o -name 'World of Warcraft' -o -name users \) -prune -o \
              -type f -path '*/drive_c/Program Files*/Battle.net/Battle.net.exe' -print 2>/dev/null
-    done | sed 's#/drive_c/.*##' | awk -v own="$BASE/prefix" '$0 != own && !seen[$0]++'
+    done
+    # other drives: a bit deeper, skipping big game and system folders
+    while IFS= read -r root; do
+        find "$root" -maxdepth 8 \( -name windows -o -name 'World of Warcraft' -o -name users -o -name common \
+             -o -name shadercache -o -name '.Trash*' -o -name lost+found \) -prune -o \
+             -type f -path '*/drive_c/Program Files*/Battle.net/Battle.net.exe' -print 2>/dev/null
+    done < <(mount_roots)
+}
+existing_bnet_prefixes() {   # unique prefixes, without the one in use
+    find_existing_bnet | sed 's#/drive_c/.*##' | awk -v own="$PREFIX" '$0 != own && !seen[$0]++'
 }
 
 do_install() {
@@ -821,7 +858,8 @@ do_install() {
     # 4) Battle.net – reuse an existing installation if there is one
     if [[ ! -f "$BNET_EXE" ]]; then
         local found
-        found="$(find_existing_bnet | head -n1)"
+        progress "Looking for a Battle.net that is already installed (also on other drives)…"
+        found="$(existing_bnet_prefixes | head -n1)"
         if [[ -n "$found" ]] && ask "Battle.net is already installed here:
 $found
 
@@ -977,6 +1015,7 @@ $APP $VERSION
   wowforever              Battle.net-style launcher window (installs on first run)
   wowforever menu         Simple text/KDE menu instead of the window
   wowforever logo <img>   Set your own game logo for the window (png/jpg/webp/svg)
+  wowforever use [folder] Use an existing Battle.net or game folder (also on other drives)
   wowforever play         Start WoW Forever right away
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
@@ -1024,6 +1063,8 @@ ACTIONS = {
     "addons":  ["addons"],
     "update":  ["update"],
     "install": ["install"],
+    "use":     ["use"],
+    "log":     ["log"],
 }
 
 
@@ -1269,12 +1310,18 @@ __WOWUI_PY__
 
   .verlbl{color:var(--dim);font-size:11px;align-self:center;letter-spacing:.5px}
   .hint{color:var(--muted);font-size:12px}
-  dialog{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
+  dialog{margin:auto;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
     padding:0;max-width:440px;width:92%}
   dialog::backdrop{background:rgba(4,7,12,.6)}
   .dlg{padding:22px 24px}
   .dlg h3{font-family:Georgia,serif;color:var(--gold-hi);margin-bottom:10px}
   .dlg p{color:var(--muted);margin-bottom:10px}
+  .set-list{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+  .set-item{text-align:left;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
+    color:var(--text);cursor:pointer;font:inherit}
+  .set-item:hover{border-color:#36506f;background:#1e2738}
+  .set-item b{display:block;font-size:13.5px;margin-bottom:2px}
+  .set-item span{color:var(--muted);font-size:12px}
   .dlg .row{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 </style>
 </head>
@@ -1500,6 +1547,21 @@ __WOWUI_PY__
   </div>
 </dialog>
 
+<dialog id="setDlg">
+  <div class="dlg">
+    <h3>Settings</h3>
+    <div class="set-list">
+      <button class="set-item" id="setUse"><b>Use an existing Battle.net or game folder…</b>
+        <span>Already have Battle.net or WoW Forever on another drive? Pick its folder — nothing is downloaded again.</span></button>
+      <button class="set-item" id="setUpdate"><b>Update the launcher</b>
+        <span>Get the newest version from GitHub.</span></button>
+      <button class="set-item" id="setLog"><b>Open the log</b>
+        <span>Details for troubleshooting.</span></button>
+    </div>
+    <div class="row"><button class="btn" id="setClose">Close</button></div>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const T = new URLSearchParams(location.search).get("t") || "";
@@ -1603,7 +1665,12 @@ const dlg = $("signDlg");
 function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
 $("signCancel").onclick = () => dlg.close();
 $("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
-$("gear").onclick = () => $("optTog").scrollIntoView();
+const setDlg = $("setDlg");
+$("gear").onclick = () => { if (typeof setDlg.showModal === "function") setDlg.showModal(); };
+$("setClose").onclick = () => setDlg.close();
+$("setUse").onclick = () => { setDlg.close(); api("use"); };
+$("setUpdate").onclick = () => { setDlg.close(); api("update"); };
+$("setLog").onclick = () => { setDlg.close(); api("log"); };
 
 // Close the local server when the window closes.
 window.addEventListener("pagehide", () => {
@@ -1760,6 +1827,91 @@ do_ui() {   # start the local server and open the launcher window
     open_window "$url"
 }
 
+pick_folder() {   # folder chooser (zenity / kdialog); prints the folder
+    case "$GUI" in
+        zenity)  zenity --file-selection --directory --title="$1" 2>/dev/null ;;
+        kdialog) kdialog --title "$APP" --getexistingdirectory "$HOME" 2>/dev/null ;;
+        *)       return 1 ;;
+    esac
+}
+
+win_path() { local p="${1//\//\\}"; printf 'Z:%s' "$p"; }   # how Wine/Battle.net sees a Linux path
+
+do_use() {   # wowforever use [folder] – use an existing Battle.net or game folder
+    load_conf
+    local p="${1:-}" old_prefix="$PREFIX" own="$BASE/prefix"
+    if [[ -z "$p" ]]; then
+        p="$(pick_folder "Choose your existing Battle.net folder (or the World of Warcraft folder)")" || return 0
+        [[ -n "$p" ]] || return 0
+    fi
+    p="$(readlink -f "$p")"; [[ -e "$p" ]] || fail "Folder not found: $p"
+    [[ -f "$p" ]] && p="$(dirname "$p")"
+
+    # 1) Inside a Wine/Proton prefix that has Battle.net? Use that prefix.
+    local q="$p" pre=""
+    [[ "$q" == */drive_c/* || "$q" == */drive_c ]] && pre="${q%%/drive_c*}"
+    while [[ -z "$pre" && "$q" != / ]]; do
+        [[ -d "$q/drive_c" ]] && pre="$q"
+        q="$(dirname "$q")"
+    done
+    if [[ -n "$pre" ]] && [[ -f "$pre/drive_c/Program Files (x86)/Battle.net/Battle.net.exe" || -f "$pre/drive_c/Program Files/Battle.net/Battle.net.exe" ]]; then
+        do_stop quiet
+        PREFIX="$pre"; set_paths; GAME_DIR=""; save_conf
+        progress "Looking for WoW Forever…"
+        local g; g="$(find_game_everywhere)"; progress_clear
+        [[ -n "$g" ]] && { GAME_DIR="$g"; save_conf; }
+        log "use: prefix $PREFIX, game ${g:-not found}"
+        offer_remove_own_prefix "$old_prefix" "$own"
+        info "Now using the Battle.net in:
+$PREFIX
+${g:+
+WoW Forever found in:
+$g
+}
+Nothing has to be downloaded again. Press Play."
+        return 0
+    fi
+
+    # 2) A World of Warcraft folder? Remember it and let Battle.net "Locate" it.
+    local g=""
+    if is_forever_dir "$p"; then g="$p"
+    else for g in "$p"/_*_ "$p"/*/_*_; do is_forever_dir "$g" && break; g=""; done
+    fi
+    if [[ -n "$g" ]]; then
+        GAME_DIR="$g"; save_conf
+        log "use: game folder $g"
+        info "Game folder remembered:
+$g
+
+So that Battle.net uses it without downloading the game again:
+1. Open Battle.net (button in the launcher).
+2. Choose World of Warcraft → WoW Forever.
+3. Click \"Locate the game\" under the Install button.
+4. Pick this folder (in the window it is drive Z:):
+$(win_path "$(dirname "$g")")
+
+Battle.net checks the files and only downloads what is missing."
+        return 0
+    fi
+    fail "No Battle.net and no WoW Forever installation was found in:
+$p
+
+Choose the folder of the old Battle.net (a Wine/Proton prefix with drive_c),
+or the \"World of Warcraft\" folder."
+}
+
+offer_remove_own_prefix() {   # the launcher's own Battle.net copy is no longer needed
+    local old="$1" own="$2" size
+    [[ "$old" == "$own" && "$PREFIX" != "$own" && -d "$own" ]] || return 0
+    size="$(du -sh "$own" 2>/dev/null | cut -f1)"
+    if ask "The launcher's own Battle.net copy is not needed any more:
+$own ($size)
+
+Delete it to free the space? Your other installation is not touched."; then
+        rm -rf "$own" && log "use: removed unused $own"
+    fi
+}
+
 do_logo() {   # wowforever logo <image>   (your own logo shown in the window)
     local src="${1:-}"
     [[ -n "$src" && -f "$src" ]] || fail "Usage: wowforever logo <image file: png, jpg, webp or svg>"
@@ -1776,6 +1928,7 @@ case "${1:-ui}" in
     menu)      do_menu ;;
     status)    do_status ;;
     logo)      shift; do_logo "$@" ;;
+    use)       shift; do_use "$@" ;;
     play)      do_play ;;
     bnet)      do_bnet ;;
     addons)    do_addons ;;

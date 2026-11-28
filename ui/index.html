@@ -126,12 +126,18 @@
 
   .verlbl{color:var(--dim);font-size:11px;align-self:center;letter-spacing:.5px}
   .hint{color:var(--muted);font-size:12px}
-  dialog{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
+  dialog{margin:auto;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
     padding:0;max-width:440px;width:92%}
   dialog::backdrop{background:rgba(4,7,12,.6)}
   .dlg{padding:22px 24px}
   .dlg h3{font-family:Georgia,serif;color:var(--gold-hi);margin-bottom:10px}
   .dlg p{color:var(--muted);margin-bottom:10px}
+  .set-list{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+  .set-item{text-align:left;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
+    color:var(--text);cursor:pointer;font:inherit}
+  .set-item:hover{border-color:#36506f;background:#1e2738}
+  .set-item b{display:block;font-size:13.5px;margin-bottom:2px}
+  .set-item span{color:var(--muted);font-size:12px}
   .dlg .row{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 </style>
 </head>
@@ -357,6 +363,21 @@
   </div>
 </dialog>
 
+<dialog id="setDlg">
+  <div class="dlg">
+    <h3>Settings</h3>
+    <div class="set-list">
+      <button class="set-item" id="setUse"><b>Use an existing Battle.net or game folder…</b>
+        <span>Already have Battle.net or WoW Forever on another drive? Pick its folder — nothing is downloaded again.</span></button>
+      <button class="set-item" id="setUpdate"><b>Update the launcher</b>
+        <span>Get the newest version from GitHub.</span></button>
+      <button class="set-item" id="setLog"><b>Open the log</b>
+        <span>Details for troubleshooting.</span></button>
+    </div>
+    <div class="row"><button class="btn" id="setClose">Close</button></div>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 const T = new URLSearchParams(location.search).get("t") || "";
@@ -460,7 +481,12 @@ const dlg = $("signDlg");
 function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
 $("signCancel").onclick = () => dlg.close();
 $("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
-$("gear").onclick = () => $("optTog").scrollIntoView();
+const setDlg = $("setDlg");
+$("gear").onclick = () => { if (typeof setDlg.showModal === "function") setDlg.showModal(); };
+$("setClose").onclick = () => setDlg.close();
+$("setUse").onclick = () => { setDlg.close(); api("use"); };
+$("setUpdate").onclick = () => { setDlg.close(); api("update"); };
+$("setLog").onclick = () => { setDlg.close(); api("log"); };
 
 // Close the local server when the window closes.
 window.addEventListener("pagehide", () => {
