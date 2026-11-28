@@ -33,7 +33,7 @@
 Open **Konsole** (or any terminal) and run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/slipciok/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
+curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
 bash /tmp/wowforever-launcher.sh
 ```
 
@@ -111,7 +111,7 @@ You need your own active World of Warcraft subscription or Game Time.
 **Instalacja:** otwórz Konsole i wpisz:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/slipciok/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
+curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
 bash /tmp/wowforever-launcher.sh
 ```
 
