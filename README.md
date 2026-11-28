@@ -22,7 +22,7 @@
 ## Features
 
 - **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens in an app window via Chromium/Chrome/Brave/Edge, or your default browser otherwise.
-- **Your own game logo**: The window shows the game's name by default. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
+- **Your own game logo**: By default the window shows the launcher's own crest and the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
