@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.1"
+VERSION="1.4.2"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -129,17 +129,42 @@ save_conf() {
 # ----------------------------------------------------------------------------
 #  Downloading tools
 # ----------------------------------------------------------------------------
-gh_assets() {   # gh_assets owner/repo -> "name<TAB>url" lines of the latest release
-    curl -fsSL --retry 2 "https://api.github.com/repos/$1/releases/latest" | python3 -c '
+gh_assets() {   # gh_assets owner/repo -> "name<TAB>url" lines of the latest release (GitHub API)
+    local out code body
+    out="$(curl -sS --retry 2 --connect-timeout 15 -H 'Accept: application/vnd.github+json' \
+            -w $'\n%{http_code}' "https://api.github.com/repos/$1/releases/latest" 2>>"$LOG")" \
+        || { log "github api: $1 - network error"; return 1; }
+    code="${out##*$'\n'}"; body="${out%$'\n'*}"
+    if [[ "$code" != 200 ]]; then
+        # e.g. 403 "API rate limit exceeded" - logged so the real reason is visible.
+        log "github api: $1 - HTTP $code: $(printf '%s' "$body" | tr -s '\n ' ' ' | head -c 240)"
+        return 1
+    fi
+    printf '%s' "$body" | python3 -c '
 import json, sys
 for a in json.load(sys.stdin).get("assets", []):
     print(a["name"] + "\t" + a["browser_download_url"])
-' 2>/dev/null
+' 2>>"$LOG"
+}
+
+gh_latest_tag() {   # newest release tag WITHOUT the API (no rate limit): follow the redirect
+    local url
+    url="$(curl -sSIL -o /dev/null --retry 2 --connect-timeout 15 -w '%{url_effective}' \
+            "https://github.com/$1/releases/latest" 2>>"$LOG")" \
+        || { log "github redirect: $1 - network error"; return 1; }
+    if [[ "$url" != */releases/tag/* ]]; then log "github redirect: $1 - unexpected: $url"; return 1; fi
+    printf '%s' "${url##*/tag/}"
 }
 
 pick() { grep -E "^$1"$'\t' | head -n1 | cut -f2; }   # pick regex < gh_assets output
 
-download() { curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$2" "$1"; }
+download() {   # download URL FILE  (progress bar only in a terminal, errors to the log)
+    if [[ -t 2 ]]; then
+        curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 --progress-bar -o "$2" "$1"
+    else
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 -o "$2" "$1" 2>>"$LOG"
+    fi
+}
 
 new_tmp() { NEW_TMP="$(mktemp -d)"; TMP_DIRS+=("$NEW_TMP"); }   # result in $NEW_TMP
 
@@ -149,10 +174,13 @@ find_umu() {
     if [[ -x "$TOOLS/umu/umu-run" ]]; then UMU="$TOOLS/umu/umu-run"; return 0; fi
 
     say "Downloading umu-launcher (runs Windows games through Proton)…"
-    local assets url tmp found
-    assets="$(gh_assets Open-Wine-Components/umu-launcher)"
-    url="$(pick '.*zipapp\.tar' <<<"$assets")"
-    [[ -n "$url" ]] || fail "Could not find umu-launcher on GitHub. Check your internet connection."
+    local repo=Open-Wine-Components/umu-launcher url tag tmp found
+    url="$(gh_assets "$repo" | pick '.*zipapp\.tar')"
+    if [[ -z "$url" ]] && tag="$(gh_latest_tag "$repo")"; then
+        url="https://github.com/$repo/releases/download/$tag/umu-launcher-$tag-zipapp.tar"
+    fi
+    [[ -n "$url" ]] || fail "Could not reach GitHub to download umu-launcher. Check your internet connection."
+    log "umu: $url"
     new_tmp; tmp="$NEW_TMP"
     download "$url" "$tmp/umu.tar" || fail "Downloading umu-launcher failed."
     tar -xf "$tmp/umu.tar" -C "$tmp" || fail "Extracting umu-launcher failed."
@@ -164,50 +192,78 @@ find_umu() {
     UMU="$TOOLS/umu/umu-run"
 }
 
+newest_dir() {   # newest_dir PATH… -> the path whose folder name sorts highest by version
+    local p
+    for p in "$@"; do printf '%s\t%s\n' "${p##*/}" "$p"; done | sort -t $'\t' -V -k1,1 | tail -n1 | cut -f2
+}
+
+steam_dirs() {   # Steam roots (native and Flatpak)
+    printf '%s\n' "$HOME/.steam/steam" "$HOME/.local/share/Steam" \
+                  "$HOME/.var/app/com.valvesoftware.Steam/data/Steam"
+}
+
 find_proton() {
     [[ -n "$PROTON" && -f "$PROTON/proton" ]] && return 0
-    local d p best=""
-    local -a cands=()
+    local d p
+    local -a ge=() valve=()
     shopt -s nullglob
-    for d in "$TOOLS" \
-             "$HOME/.steam/steam/compatibilitytools.d" \
-             "$HOME/.local/share/Steam/compatibilitytools.d" \
-             "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d"; do
-        for p in "$d"/GE-Proton*; do [[ -f "$p/proton" ]] && cands+=("$p"); done
-    done
+    for p in "$TOOLS"/GE-Proton*; do [[ -f "$p/proton" ]] && ge+=("$p"); done
+    while IFS= read -r d; do
+        for p in "$d"/compatibilitytools.d/GE-Proton*; do [[ -f "$p/proton" ]] && ge+=("$p"); done
+        for p in "$d"/steamapps/common/Proton*;         do [[ -f "$p/proton" ]] && valve+=("$p"); done
+    done < <(steam_dirs)
     shopt -u nullglob
-    if ((${#cands[@]})); then
-        # Newest version by folder name (GE-Proton10-25 > GE-Proton9-27).
-        best="$(for p in "${cands[@]}"; do printf '%s\t%s\n' "${p##*/}" "$p"; done \
-                | sort -t $'\t' -V -k1,1 | tail -n1 | cut -f2)"
-        PROTON="$best"; say "Using the installed ${best##*/}"; return 0
+
+    # 1) A GE-Proton that is already installed (ProtonUp-Qt, an earlier run, …)
+    if ((${#ge[@]})); then
+        PROTON="$(newest_dir "${ge[@]}")"; say "Using the installed ${PROTON##*/}"; return 0
     fi
 
+    # 2) Download the newest GE-Proton (API first, then the rate-limit-free redirect)
     say "Downloading GE-Proton (about 500 MB)…"
-    local assets url sum_url name tmp
-    assets="$(gh_assets GloriousEggroll/proton-ge-custom)"
+    local repo=GloriousEggroll/proton-ge-custom assets url="" sum_url="" tag name tmp
+    assets="$(gh_assets "$repo")"
     url="$(pick 'GE-Proton[0-9-]+\.tar\.gz' <<<"$assets")"
     sum_url="$(pick 'GE-Proton[0-9-]+\.sha512sum' <<<"$assets")"
-    [[ -n "$url" ]] || fail "Could not find GE-Proton on GitHub. Check your internet connection."
-    name="${url##*/}"; name="${name%.tar.gz}"
-    new_tmp; tmp="$NEW_TMP"
-    download "$url" "$tmp/$name.tar.gz" || fail "Downloading GE-Proton failed."
-
-    if [[ -n "$sum_url" ]] && has sha512sum; then
-        say "Verifying the download…"
-        local expected actual
-        expected="$(curl -fsSL --retry 2 "$sum_url" | awk '{print $1; exit}')"
-        actual="$(sha512sum "$tmp/$name.tar.gz" | awk '{print $1}')"
-        [[ -n "$expected" && "$expected" == "$actual" ]] \
-            || fail "The GE-Proton download is damaged (checksum mismatch). Please try again."
+    if [[ -z "$url" ]] && tag="$(gh_latest_tag "$repo")"; then
+        url="https://github.com/$repo/releases/download/$tag/$tag.tar.gz"
+        sum_url="https://github.com/$repo/releases/download/$tag/$tag.sha512sum"
     fi
 
-    say "Extracting ${name}…"
-    mkdir -p "$TOOLS"
-    tar -xzf "$tmp/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
-    rm -f "$tmp/$name.tar.gz"
-    PROTON="$TOOLS/$name"
-    [[ -f "$PROTON/proton" ]] || fail "GE-Proton was not extracted correctly."
+    if [[ -n "$url" ]]; then
+        name="${url##*/}"; name="${name%.tar.gz}"
+        log "proton: $url"
+        new_tmp; tmp="$NEW_TMP"
+        if download "$url" "$tmp/$name.tar.gz"; then
+            if [[ -n "$sum_url" ]] && has sha512sum; then
+                say "Verifying the download…"
+                local expected actual
+                expected="$(curl -fsSL --retry 2 "$sum_url" 2>>"$LOG" | awk '{print $1; exit}')"
+                actual="$(sha512sum "$tmp/$name.tar.gz" | awk '{print $1}')"
+                if [[ -n "$expected" && "$expected" != "$actual" ]]; then
+                    fail "The GE-Proton download is damaged (checksum mismatch). Please try again."
+                fi
+            fi
+            say "Extracting ${name}…"
+            mkdir -p "$TOOLS"
+            tar -xzf "$tmp/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
+            rm -f "$tmp/$name.tar.gz"
+            if [[ -f "$TOOLS/$name/proton" ]]; then PROTON="$TOOLS/$name"; return 0; fi
+            log "proton: $name extracted without a proton script"
+        else
+            log "proton: download failed"
+        fi
+    fi
+
+    # 3) Fall back to Valve's Proton from Steam, if there is one
+    if ((${#valve[@]})); then
+        PROTON="$(newest_dir "${valve[@]}")"
+        say "GE-Proton could not be downloaded – using Steam's ${PROTON##*/} instead."
+        log "proton: fallback to $PROTON"
+        return 0
+    fi
+    fail "Could not download GE-Proton from GitHub, and no Proton was found in Steam.
+Check your internet connection and try again. The exact reason is in the log."
 }
 
 # ----------------------------------------------------------------------------
@@ -986,9 +1042,11 @@ __WOWUI_PY__
   .logo-text{text-align:center;font-family:Georgia,"Times New Roman",serif;line-height:1}
   .logo-text .crest{display:block;margin:0 auto 18px;width:min(30vh,250px);height:auto;
     filter:drop-shadow(0 14px 36px rgba(0,0,0,.65)) drop-shadow(0 0 30px rgba(95,212,255,.12))}
-  .logo-text span{display:block;font-size:clamp(22px,3.4vw,34px);color:var(--muted);letter-spacing:4px;
-    text-transform:uppercase;margin-bottom:6px}
-  .logo-text b{display:block;font-weight:400;font-size:clamp(40px,7vw,76px);letter-spacing:1px;
+  .logo-text span{display:block;font-size:clamp(26px,4vw,44px);letter-spacing:1.5px;margin-bottom:4px;
+    background:linear-gradient(180deg,#fff1cc,#e8c278 60%,#b8862e);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .logo-text b{display:block;font-weight:400;font-size:clamp(42px,7.4vw,84px);letter-spacing:.16em;
+    text-transform:uppercase;padding-left:.16em;
     background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
     -webkit-background-clip:text;background-clip:text;color:transparent}
   .hero .fade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 66%,rgba(8,11,17,.78) 88%,var(--bg) 100%)}
@@ -1216,7 +1274,7 @@ __WOWUI_PY__
   <circle cx="128" cy="107" r="10.5" fill="url(#hGem)" stroke="#f6dc9a" stroke-width="2.2"/>
   <circle cx="124.5" cy="103.5" r="3" fill="#ffffff" opacity=".85"/>
 </svg>
-          <span>World of</span><b>Warcraft: Forever</b>
+          <span>World of Warcraft</span><b>Forever</b>
         </div>
       </div>
       <div class="fade"></div>
