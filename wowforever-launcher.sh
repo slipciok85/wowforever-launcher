@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.4"
+VERSION="1.4.5"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1473,6 +1473,43 @@ do_status() {   # tiny JSON used by the launcher window
 }
 
 BROWSER_CMD=()
+desktop_exec() {   # desktop_exec FILE -> BROWSER_CMD = program + fixed args from its Exec= line
+    BROWSER_CMD=()
+    # Proper parsing: quotes, "env VAR=value …" prefixes and %U-style field codes.
+    mapfile -d '' -t BROWSER_CMD < <(python3 - "$1" <<'__EXECPY__'
+import re, shlex, sys
+line, section = None, None
+for raw in open(sys.argv[1], encoding="utf-8", errors="ignore"):
+    raw = raw.strip()
+    if raw.startswith("["):
+        section = raw
+        continue
+    if section == "[Desktop Entry]" and raw.startswith("Exec="):
+        line = raw[5:]
+        break
+if not line:
+    sys.exit(0)
+try:
+    toks = shlex.split(line)
+except ValueError:
+    toks = line.split()
+toks = [t for t in toks if not re.fullmatch(r"%[a-zA-Z]", t) and t not in ("@@", "@@u", "@@U")]
+# Keep "env VAR=value …" (the browser may need it) but check the real program exists.
+i = 0
+if toks and toks[0].rsplit("/", 1)[-1] == "env":
+    i = 1
+    while i < len(toks) and (toks[i] == "-u" or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", toks[i])):
+        i += 2 if toks[i] == "-u" else 1
+import os, shutil
+prog = toks[i] if i < len(toks) else ""
+ok = prog and ((prog.startswith("/") and os.access(prog, os.X_OK)) or shutil.which(prog))
+if ok:
+    sys.stdout.write("\0".join(toks) + "\0")
+__EXECPY__
+)
+    ((${#BROWSER_CMD[@]}))
+}
+
 default_browser() {   # BROWSER_CMD = the default browser, if it is Chromium-based (has --app)
     BROWSER_CMD=()
     has xdg-settings || return 1
@@ -1481,37 +1518,49 @@ default_browser() {   # BROWSER_CMD = the default browser, if it is Chromium-bas
     local lid="${id,,}"
     [[ "$lid" =~ (chrom|brave|edge|vivaldi|opera|helium|thorium|cromite|yandex) ]] || return 1
     if has flatpak && flatpak info "$id" >/dev/null 2>&1; then BROWSER_CMD=(flatpak run "$id"); return 0; fi
-    local d f bin
-    for d in "$DATA/applications" /usr/local/share/applications /usr/share/applications; do
-        f="$d/$id.desktop"; [[ -f "$f" ]] || continue
-        bin="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$f" | head -n1)"
-        if [[ -n "$bin" ]] && has "$bin"; then BROWSER_CMD=("$bin"); return 0; fi
+    local d
+    for d in "$DATA/applications" "$HOME/.local/share/flatpak/exports/share/applications" \
+             /var/lib/flatpak/exports/share/applications /usr/local/share/applications /usr/share/applications; do
+        [[ -f "$d/$id.desktop" ]] && desktop_exec "$d/$id.desktop" && return 0
     done
     return 1
+}
+
+try_launch() {   # start a browser; fail if it exits with an error within ~2 s
+    "$@" >>"$LOG" 2>&1 &
+    local pid=$! i
+    for ((i = 0; i < 4; i++)); do
+        sleep 0.5
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid"; local rc=$?
+            # rc 0 = handed the window to an already running browser: that is fine.
+            (( rc == 0 )) && return 0
+            log "browser failed (exit $rc): $*"
+            return 1
+        fi
+    done
+    disown "$pid" 2>/dev/null || true
+    return 0
 }
 
 open_window() {   # open $1 as an app window (no tabs or address bar) when possible
     local url="$1" b
     # 1) your default browser, if it supports app windows
-    if default_browser; then
-        "${BROWSER_CMD[@]}" --app="$url" >>"$LOG" 2>&1 & return 0
-    fi
+    if default_browser && try_launch "${BROWSER_CMD[@]}" --app="$url"; then return 0; fi
     # 2) any installed Chromium-family browser
     for b in chromium chromium-browser brave-browser brave google-chrome google-chrome-stable \
-             microsoft-edge microsoft-edge-stable vivaldi-stable vivaldi opera helium-browser thorium-browser; do
-        if has "$b"; then "$b" --app="$url" >>"$LOG" 2>&1 & return 0; fi
+             microsoft-edge microsoft-edge-stable vivaldi-stable vivaldi opera helium helium-browser thorium-browser; do
+        has "$b" && try_launch "$b" --app="$url" && return 0
     done
     if has flatpak; then
         for b in com.brave.Browser com.google.Chrome org.chromium.Chromium com.microsoft.Edge \
                  com.vivaldi.Vivaldi com.opera.Opera io.github.ungoogled_software.ungoogled_chromium \
                  net.imput.helium; do
-            if flatpak info "$b" >/dev/null 2>&1; then
-                flatpak run "$b" --app="$url" >>"$LOG" 2>&1 & return 0
-            fi
+            flatpak info "$b" >/dev/null 2>&1 && try_launch flatpak run "$b" --app="$url" && return 0
         done
     fi
     # 3) otherwise a normal browser window
-    if has firefox; then firefox --new-window "$url" >>"$LOG" 2>&1 & return 0; fi
+    has firefox && try_launch firefox --new-window "$url" && return 0
     xdg-open "$url" >/dev/null 2>&1 &
 }
 
