@@ -15,8 +15,6 @@
   <img alt="License" src="https://img.shields.io/badge/license-MIT-8a5a12">
 </p>
 
-<p align="center"><a href="#po-polsku">🇵🇱 Po polsku</a></p>
-
 ---
 
 ## Features
@@ -102,19 +100,3 @@ You need your own active World of Warcraft subscription or Game Time.
 
 [MIT](LICENSE)
 
----
-
-## Po polsku
-
-**WoW Forever Launcher** uruchamia World of Warcraft: Forever jednym kliknięciem na Bazzite i innych dystrybucjach Linuksa. Sam instaluje Battle.net przez Proton i odpala grę bez przeklikiwania się przez okno Battle.net.
-
-**Instalacja:** otwórz Konsole i wpisz:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
-bash /tmp/wowforever-launcher.sh
-```
-
-Potem w Battle.net zaloguj się raz (zaznacz „Zapamiętaj mnie”), wybierz World of Warcraft → menu wersji → WoW Forever i kliknij Zainstaluj. Od tej pory grę uruchamiasz skrótem **WoW Forever** z menu aplikacji. W trybie gry dodaj go w Steamie jako grę spoza Steam.
-
-Launcher nigdy nie widzi ani nie zapisuje Twojego hasła. Logujesz się wyłącznie w oficjalnej aplikacji Battle.net.

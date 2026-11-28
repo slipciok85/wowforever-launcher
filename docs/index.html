@@ -49,104 +49,74 @@
   td:last-child{color:var(--muted)}
   .note{color:var(--muted);font-size:14px}
   footer.wrap{border-top:1px solid var(--line);margin-top:40px;padding:28px 24px 48px;color:var(--muted);font-size:13px;text-align:center}
-  .lang{position:absolute;top:18px;right:24px}
-  .lang button{background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:4px 10px;cursor:pointer;margin-left:4px}
-  .lang button.on{color:var(--gold-hi);border-color:var(--gold-lo)}
-  [data-pl]{}
 </style>
 </head>
 <body>
-<div class="lang"><button id="en" class="on">EN</button><button id="pl">PL</button></div>
 
 <header class="wrap">
   <img src="icon.svg" alt="">
   <h1>WoW Forever Launcher</h1>
-  <p class="tag" data-en="One-click launcher for World of Warcraft: Forever on Bazzite and Linux. Installs Battle.net with Proton from scratch and gets you into Azeroth without the Battle.net window in the way."
-                 data-pl="Uruchamiaj World of Warcraft: Forever jednym kliknięciem na Bazzite i Linuksie. Launcher sam instaluje Battle.net przez Proton i przenosi Cię prosto do Azeroth.">
+  <p class="tag">
     One-click launcher for World of Warcraft: Forever on Bazzite and Linux. Installs Battle.net with Proton from scratch and gets you into Azeroth without the Battle.net window in the way.</p>
   <div class="cta">
-    <a class="btn primary" href="#install" data-en="Install" data-pl="Instalacja">Install</a>
-    <a class="btn ghost" href="https://github.com/slipciok85/wowforever-launcher" data-en="View on GitHub" data-pl="Zobacz na GitHubie">View on GitHub</a>
+    <a class="btn primary" href="#install">Install</a>
+    <a class="btn ghost" href="https://github.com/slipciok85/wowforever-launcher">View on GitHub</a>
   </div>
 </header>
 
 <main class="wrap">
   <section>
-    <h2 data-en="Features" data-pl="Funkcje">Features</h2>
+    <h2>Features</h2>
     <div class="grid">
-      <div class="card"><h3 data-en="Installs everything" data-pl="Instaluje wszystko">Installs everything</h3>
-        <p data-en="Downloads umu-launcher and GE-Proton, creates its own prefix and installs the official Battle.net app."
-           data-pl="Pobiera umu-launcher i GE-Proton, zakłada własny prefix i instaluje oficjalną aplikację Battle.net.">Downloads umu-launcher and GE-Proton, creates its own prefix and installs the official Battle.net app.</p></div>
-      <div class="card"><h3 data-en="One click to play" data-pl="Jedno kliknięcie">One click to play</h3>
-        <p data-en="Battle.net starts in the background with your saved login and launches WoW Forever right away."
-           data-pl="Battle.net startuje w tle z zapisanym logowaniem i od razu uruchamia WoW Forever.">Battle.net starts in the background with your saved login and launches WoW Forever right away.</p></div>
-      <div class="card"><h3 data-en="Gaming Mode ready" data-pl="Tryb gry">Gaming Mode ready</h3>
-        <p data-en="Add the WoW Forever shortcut to Steam as a non-Steam game and play from the couch."
-           data-pl="Dodaj skrót WoW Forever do Steama jako grę spoza Steam i graj z kanapy.">Add the WoW Forever shortcut to Steam as a non-Steam game and play from the couch.</p></div>
-      <div class="card"><h3 data-en="Your password stays safe" data-pl="Hasło zostaje u Blizzarda">Your password stays safe</h3>
-        <p data-en="The launcher never sees or stores your credentials. You sign in once in the official Battle.net app."
-           data-pl="Launcher nigdy nie widzi ani nie zapisuje Twojego hasła. Logujesz się raz w oficjalnym Battle.net.">The launcher never sees or stores your credentials. You sign in once in the official Battle.net app.</p></div>
-      <div class="card"><h3 data-en="AddOns folder" data-pl="Folder z addonami">AddOns folder</h3>
-        <p data-en="Open Interface/AddOns with one click to drop in your favourite addons."
-           data-pl="Otwórz Interface/AddOns jednym kliknięciem i wrzuć swoje ulubione addony.">Open Interface/AddOns with one click to drop in your favourite addons.</p></div>
-      <div class="card"><h3 data-en="No root needed" data-pl="Bez roota">No root needed</h3>
-        <p data-en="Everything lives in your home folder. Nothing is layered onto the system, so it is perfect for immutable Bazzite."
-           data-pl="Wszystko trafia do folderu domowego. Bez zmian w systemie, więc idealnie pasuje do niezmiennego Bazzite.">Everything lives in your home folder. Nothing is layered onto the system, so it is perfect for immutable Bazzite.</p></div>
+      <div class="card"><h3>Installs everything</h3>
+        <p>Downloads umu-launcher and GE-Proton, creates its own prefix and installs the official Battle.net app.</p></div>
+      <div class="card"><h3>One click to play</h3>
+        <p>Battle.net starts in the background with your saved login and launches WoW Forever right away.</p></div>
+      <div class="card"><h3>Gaming Mode ready</h3>
+        <p>Add the WoW Forever shortcut to Steam as a non-Steam game and play from the couch.</p></div>
+      <div class="card"><h3>Your password stays safe</h3>
+        <p>The launcher never sees or stores your credentials. You sign in once in the official Battle.net app.</p></div>
+      <div class="card"><h3>AddOns folder</h3>
+        <p>Open Interface/AddOns with one click to drop in your favourite addons.</p></div>
+      <div class="card"><h3>No root needed</h3>
+        <p>Everything lives in your home folder. Nothing is layered onto the system, so it is perfect for immutable Bazzite.</p></div>
     </div>
   </section>
 
   <section id="install">
-    <h2 data-en="Installation" data-pl="Instalacja">Installation</h2>
-    <p data-en="Open Konsole (or any terminal) and run:" data-pl="Otwórz Konsole (lub inny terminal) i wpisz:">Open Konsole (or any terminal) and run:</p>
-    <div class="code"><button class="copy" data-en="Copy" data-pl="Kopiuj">Copy</button><pre id="cmd">curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
+    <h2>Installation</h2>
+    <p>Open Konsole (or any terminal) and run:</p>
+    <div class="code"><button class="copy">Copy</button><pre id="cmd">curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
 bash /tmp/wowforever-launcher.sh</pre></div>
     <ol class="steps">
-      <li data-en="The launcher downloads umu-launcher, GE-Proton (~500 MB) and the official Battle.net installer."
-          data-pl="Launcher pobiera umu-launcher, GE-Proton (ok. 500 MB) i oficjalny instalator Battle.net.">The launcher downloads umu-launcher, GE-Proton (~500 MB) and the official Battle.net installer.</li>
-      <li data-en="In Battle.net, sign in once and tick “Remember me”."
-          data-pl="W Battle.net zaloguj się raz i zaznacz „Zapamiętaj mnie”.">In Battle.net, sign in once and tick “Remember me”.</li>
-      <li data-en="Choose World of Warcraft → game version → WoW Forever, then click Install."
-          data-pl="Wybierz World of Warcraft → menu wersji → WoW Forever i kliknij Zainstaluj.">Choose World of Warcraft → game version → WoW Forever, then click Install.</li>
-      <li data-en="From now on, start the game with the “WoW Forever” shortcut in your app menu."
-          data-pl="Od teraz uruchamiaj grę skrótem „WoW Forever” z menu aplikacji.">From now on, start the game with the “WoW Forever” shortcut in your app menu.</li>
+      <li>The launcher downloads umu-launcher, GE-Proton (~500 MB) and the official Battle.net installer.</li>
+      <li>In Battle.net, sign in once and tick “Remember me”.</li>
+      <li>Choose World of Warcraft → game version → WoW Forever, then click Install.</li>
+      <li>From now on, start the game with the “WoW Forever” shortcut in your app menu.</li>
     </ol>
-    <p class="note" data-en="The first launch can take a few minutes while Proton prepares the prefix and the Steam Runtime."
-       data-pl="Pierwsze uruchomienie może potrwać kilka minut, bo Proton przygotowuje prefix i Steam Runtime.">The first launch can take a few minutes while Proton prepares the prefix and the Steam Runtime.</p>
+    <p class="note">The first launch can take a few minutes while Proton prepares the prefix and the Steam Runtime.</p>
   </section>
 
   <section>
-    <h2 data-en="Commands" data-pl="Polecenia">Commands</h2>
+    <h2>Commands</h2>
     <table>
-      <tr><td>wowforever</td><td data-en="Launcher menu" data-pl="Menu launchera">Launcher menu</td></tr>
-      <tr><td>wowforever play</td><td data-en="Start WoW Forever right away" data-pl="Uruchom WoW Forever od razu">Start WoW Forever right away</td></tr>
-      <tr><td>wowforever bnet</td><td data-en="Open Battle.net (sign-in, updates)" data-pl="Otwórz Battle.net (logowanie, aktualizacje)">Open Battle.net (sign-in, updates)</td></tr>
-      <tr><td>wowforever addons</td><td data-en="Open the AddOns folder" data-pl="Otwórz folder z addonami">Open the AddOns folder</td></tr>
-      <tr><td>wowforever stop</td><td data-en="Close Battle.net and the game" data-pl="Zamknij Battle.net i grę">Close Battle.net and the game</td></tr>
-      <tr><td>wowforever uninstall</td><td data-en="Remove the launcher, prefix and game" data-pl="Usuń launcher, prefix i grę">Remove the launcher, prefix and game</td></tr>
+      <tr><td>wowforever</td><td>Launcher menu</td></tr>
+      <tr><td>wowforever play</td><td>Start WoW Forever right away</td></tr>
+      <tr><td>wowforever bnet</td><td>Open Battle.net (sign-in, updates)</td></tr>
+      <tr><td>wowforever addons</td><td>Open the AddOns folder</td></tr>
+      <tr><td>wowforever stop</td><td>Close Battle.net and the game</td></tr>
+      <tr><td>wowforever uninstall</td><td>Remove the launcher, prefix and game</td></tr>
     </table>
   </section>
 </main>
 
 <footer class="wrap">
-  <p data-en="Unofficial fan project. Not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft, WoW and Battle.net are trademarks of Blizzard Entertainment, Inc. An active World of Warcraft subscription or Game Time is required."
-     data-pl="Nieoficjalny projekt fanowski, niezwiązany z Blizzard Entertainment. World of Warcraft, WoW i Battle.net są znakami towarowymi Blizzard Entertainment, Inc. Wymagana jest aktywna subskrypcja World of Warcraft lub Game Time.">
+  <p>
      Unofficial fan project. Not affiliated with or endorsed by Blizzard Entertainment. World of Warcraft, WoW and Battle.net are trademarks of Blizzard Entertainment, Inc. An active World of Warcraft subscription or Game Time is required.</p>
   <p>MIT License · <a href="https://github.com/slipciok85/wowforever-launcher">GitHub</a></p>
 </footer>
 
 <script>
-  function setLang(l){
-    document.documentElement.lang = l;
-    document.querySelectorAll('[data-en]').forEach(function(el){ el.textContent = el.getAttribute('data-' + l); });
-    document.getElementById('en').classList.toggle('on', l === 'en');
-    document.getElementById('pl').classList.toggle('on', l === 'pl');
-    try { localStorage.setItem('lang', l); } catch (e) {}
-  }
-  document.getElementById('en').onclick = function(){ setLang('en'); };
-  document.getElementById('pl').onclick = function(){ setLang('pl'); };
-  var saved = null; try { saved = localStorage.getItem('lang'); } catch (e) {}
-  setLang(saved || ((navigator.language || '').toLowerCase().startsWith('pl') ? 'pl' : 'en'));
-
   document.querySelector('.copy').onclick = function(){
     var b = this, t = document.getElementById('cmd').textContent;
     navigator.clipboard.writeText(t).then(function(){
