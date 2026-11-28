@@ -28,7 +28,7 @@
 
 ## Installation
 
-Open **Konsole** (or any terminal) and run:
+Open **Terminal** (or any terminal) and run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
