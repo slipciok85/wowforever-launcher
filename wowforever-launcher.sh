@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.3"
+VERSION="1.4.4"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -32,8 +32,16 @@ ICON="$ICON_DIR/wowforever-launcher.svg"
 UI_DIR="$BASE/ui"
 
 BNET_WIN_DIR='C:\Program Files (x86)\Battle.net'
-BNET_EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
-WOW_ROOT="$PREFIX/drive_c/Program Files (x86)/World of Warcraft"
+BNET_EXE=""
+WOW_ROOT=""
+set_paths() {   # Battle.net / game paths inside the prefix in use
+    BNET_EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
+    if [[ ! -f "$BNET_EXE" && -f "$PREFIX/drive_c/Program Files/Battle.net/Battle.net.exe" ]]; then
+        BNET_EXE="$PREFIX/drive_c/Program Files/Battle.net/Battle.net.exe"
+    fi
+    WOW_ROOT="$PREFIX/drive_c/Program Files (x86)/World of Warcraft"
+}
+set_paths
 BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
 GAME_RX='[Ww]ow[A-Za-z0-9_-]*\.exe'       # Wow.exe, WowClassic.exe, … (game client)
@@ -111,8 +119,10 @@ load_conf() {
     while IFS='=' read -r key val; do
         case "$key" in
             UMU|PROTON|GAME_DIR|GPU_MODE|OPTIMIZE) printf -v "$key" '%s' "$val" ;;
+            PREFIX) [[ -n "$val" ]] && PREFIX="$val" ;;
         esac
     done <"$CONF"
+    set_paths
 }
 
 save_conf() {
@@ -123,6 +133,7 @@ save_conf() {
         printf 'GAME_DIR=%s\n' "$GAME_DIR"
         printf 'GPU_MODE=%s\n' "$GPU_MODE"
         printf 'OPTIMIZE=%s\n' "$OPTIMIZE"
+        printf 'PREFIX=%s\n' "$PREFIX"
     } >"$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 }
 
@@ -468,7 +479,7 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 #  Actions
 # ----------------------------------------------------------------------------
 do_play() {
-    ready || fail "The launcher is not installed. Run: wowforever install"
+    ready || { do_install; ready || return 1; }
     rotate_log
     if game_running; then notify "WoW Forever is already running."; return 0; fi
 
@@ -501,7 +512,7 @@ do_play() {
 }
 
 do_bnet() {
-    ready || fail "The launcher is not installed. Run: wowforever install"
+    ready || { do_install; ready || return 1; }
     rotate_log
     notify "Opening Battle.net…"
     run_win "$BNET_EXE" &
@@ -677,8 +688,26 @@ install_self() {   # copy this script to ~/.local/bin/wowforever
     fi
 }
 
+find_existing_bnet() {   # prefixes elsewhere that already contain Battle.net (one per line)
+    local root
+    for root in "$HOME/Games" \
+                "$HOME/.local/share/Steam/steamapps/compatdata" "$HOME/.steam/steam/steamapps/compatdata" \
+                "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/steamapps/compatdata" \
+                "$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles" "$HOME/.local/share/bottles/bottles" \
+                "$HOME/Faugus" "$HOME/.var/app/io.github.Faugus.faugus-launcher/data/faugus" \
+                "$HOME/.wine" "$HOME/.local/share/wineprefixes"; do
+        [[ -d "$root" ]] || continue
+        find "$root" -maxdepth 7 \( -name windows -o -name 'World of Warcraft' -o -name users \) -prune -o \
+             -type f -path '*/drive_c/Program Files*/Battle.net/Battle.net.exe' -print 2>/dev/null
+    done | sed 's#/drive_c/.*##' | awk -v own="$BASE/prefix" '$0 != own && !seen[$0]++'
+}
+
 do_install() {
     [[ $EUID -ne 0 ]] || fail "Do not run the launcher as root (no sudo)."
+    mkdir -p "$BASE"
+    # Only one installation at a time (e.g. when Install is clicked twice).
+    exec 9>"$BASE/install.lock"
+    if has flock && ! flock -n 9; then notify "The installation is already running."; return 0; fi
     local t; for t in curl tar python3 find pgrep; do has "$t" || fail "Missing program: $t"; done
 
     say "$APP $VERSION – installation"
@@ -700,7 +729,19 @@ do_install() {
     write_desktop
     write_ui
 
-    # 4) Battle.net
+    # 4) Battle.net – reuse an existing installation if there is one
+    if [[ ! -f "$BNET_EXE" ]]; then
+        local found
+        found="$(find_existing_bnet | head -n1)"
+        if [[ -n "$found" ]] && ask "Battle.net is already installed here:
+$found
+
+Use this installation? Your games and sign-in there are reused and nothing is downloaded again.
+Choose No to install a separate, fresh Battle.net."; then
+            PREFIX="$found"; set_paths; GAME_DIR=""; save_conf
+            log "install: using existing prefix $PREFIX"
+        fi
+    fi
     if [[ -f "$BNET_EXE" ]]; then
         say "Battle.net is already installed in the prefix."
     else
@@ -733,6 +774,7 @@ From then on, start the game with the \"WoW Forever\" shortcut – no password n
     if [[ -f "$BNET_EXE" ]]; then
         rm -f "$CACHE/Battle.net-Setup.exe"
         log "install: done"
+        exec 9>&-   # release the install lock
         info "All done! 🎉
 
 Your application menu now has:
@@ -768,10 +810,18 @@ do_update() {   # fetch the newest launcher from GitHub
 }
 
 do_uninstall() {
-    ask "Remove WoW Forever Launcher TOGETHER with its prefix?
+    load_conf
+    if [[ "$PREFIX" == "$BASE"/* ]]; then
+        ask "Remove WoW Forever Launcher TOGETHER with its prefix?
 
 This also deletes Battle.net and the downloaded game from:
 $BASE" || return 0
+    else
+        ask "Remove WoW Forever Launcher?
+
+Your existing Battle.net installation is kept:
+$PREFIX" || return 0
+    fi
     do_stop quiet
     rm -rf "$BASE"
     rm -f "$APPS/wowforever-launcher.desktop" "$APPS/wowforever-play.desktop" "$ICON" "$BIN"
