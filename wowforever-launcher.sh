@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.5"
+VERSION="1.4.6"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -177,7 +177,10 @@ download() {   # download URL FILE  (progress bar only in a terminal, errors to 
     fi
 }
 
-new_tmp() { NEW_TMP="$(mktemp -d)"; TMP_DIRS+=("$NEW_TMP"); }   # result in $NEW_TMP
+new_tmp() {   # new_tmp [parent dir] -> $NEW_TMP (removed on exit)
+    if [[ -n "${1:-}" ]]; then mkdir -p "$1"; NEW_TMP="$(mktemp -d -p "$1")"; else NEW_TMP="$(mktemp -d)"; fi
+    TMP_DIRS+=("$NEW_TMP")
+}
 
 find_umu() {
     [[ -n "$UMU" && -x "$UMU" ]] && return 0
@@ -213,24 +216,57 @@ steam_dirs() {   # Steam roots (native and Flatpak)
                   "$HOME/.var/app/com.valvesoftware.Steam/data/Steam"
 }
 
+compat_dirs() {   # Steam compatibility-tool folders (user and system-wide)
+    local d
+    while IFS= read -r d; do printf '%s\n' "$d/compatibilitytools.d"; done < <(steam_dirs)
+    printf '%s\n' /usr/share/steam/compatibilitytools.d /usr/local/share/steam/compatibilitytools.d \
+                  "$TOOLS"
+}
+
+steam_libraries() {   # every Steam library folder, including ones on other drives
+    local d
+    while IFS= read -r d; do
+        [[ -d "$d" ]] || continue
+        printf '%s\n' "$d"
+        [[ -f "$d/steamapps/libraryfolders.vdf" ]] && \
+            sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)".*/\1/p' "$d/steamapps/libraryfolders.vdf"
+    done < <(steam_dirs) | awk '!seen[$0]++'
+}
+
+log_reason() {   # the last download-related lines of the log, for error messages
+    [[ -f "$LOG" ]] || return 0
+    grep -E 'github|proton:|curl|umu' "$LOG" | tail -n 3 | sed 's/^\[[^]]*\] //' | cut -c1-160
+}
+
 find_proton() {
     [[ -n "$PROTON" && -f "$PROTON/proton" ]] && return 0
     local d p
-    local -a ge=() valve=()
+    local -a ge=() other=() valve=()
     shopt -s nullglob
-    for p in "$TOOLS"/GE-Proton*; do [[ -f "$p/proton" ]] && ge+=("$p"); done
     while IFS= read -r d; do
-        for p in "$d"/compatibilitytools.d/GE-Proton*; do [[ -f "$p/proton" ]] && ge+=("$p"); done
-        for p in "$d"/steamapps/common/Proton*;         do [[ -f "$p/proton" ]] && valve+=("$p"); done
-    done < <(steam_dirs)
+        for p in "$d"/*; do
+            [[ -f "$p/proton" ]] || continue
+            if [[ "${p##*/}" == GE-Proton* ]]; then ge+=("$p"); else other+=("$p"); fi
+        done
+    done < <(compat_dirs)
+    while IFS= read -r d; do
+        for p in "$d"/steamapps/common/Proton*; do [[ -f "$p/proton" ]] && valve+=("$p"); done
+    done < <(steam_libraries)
     shopt -u nullglob
 
-    # 1) A GE-Proton that is already installed (ProtonUp-Qt, an earlier run, …)
+    # 1) A Proton that is already on the system – nothing to download.
+    #    GE-Proton first, then other custom builds (ProtonPlus, CachyOS, …), then Valve's.
     if ((${#ge[@]})); then
         PROTON="$(newest_dir "${ge[@]}")"; say "Using the installed ${PROTON##*/}"; return 0
     fi
+    if ((${#other[@]})); then
+        PROTON="$(newest_dir "${other[@]}")"; say "Using the installed ${PROTON##*/}"; return 0
+    fi
+    if ((${#valve[@]})); then
+        PROTON="$(newest_dir "${valve[@]}")"; say "Using Steam's ${PROTON##*/}"; return 0
+    fi
 
-    # 2) Download the newest GE-Proton (API first, then the rate-limit-free redirect)
+    # 2) No Proton at all: download the newest GE-Proton (API first, then the redirect)
     say "Downloading GE-Proton (about 500 MB)…"
     local repo=GloriousEggroll/proton-ge-custom assets url="" sum_url="" tag name tmp
     assets="$(gh_assets "$repo")"
@@ -244,8 +280,10 @@ find_proton() {
     if [[ -n "$url" ]]; then
         name="${url##*/}"; name="${name%.tar.gz}"
         log "proton: $url"
-        new_tmp; tmp="$NEW_TMP"
-        if download "$url" "$tmp/$name.tar.gz"; then
+        new_tmp "$CACHE"; tmp="$NEW_TMP"
+        local rc=0
+        download "$url" "$tmp/$name.tar.gz" || rc=$?
+        if (( rc == 0 )); then
             if [[ -n "$sum_url" ]] && has sha512sum; then
                 say "Verifying the download…"
                 local expected actual
@@ -262,19 +300,22 @@ find_proton() {
             if [[ -f "$TOOLS/$name/proton" ]]; then PROTON="$TOOLS/$name"; return 0; fi
             log "proton: $name extracted without a proton script"
         else
-            log "proton: download failed"
+            log "proton: download failed (curl exit $rc)"
         fi
     fi
 
-    # 3) Fall back to Valve's Proton from Steam, if there is one
-    if ((${#valve[@]})); then
-        PROTON="$(newest_dir "${valve[@]}")"
-        say "GE-Proton could not be downloaded – using Steam's ${PROTON##*/} instead."
-        log "proton: fallback to $PROTON"
+    # 3) Last resort: let umu-launcher download GE-Proton itself on first start
+    #    (it uses its own downloader, not curl).
+    if [[ -n "$UMU" ]]; then
+        PROTON="GE-Proton"
+        say "GE-Proton will be downloaded by umu-launcher on the first start."
+        log "proton: falling back to umu's own GE-Proton download"
         return 0
     fi
-    fail "Could not download GE-Proton from GitHub, and no Proton was found in Steam.
-Check your internet connection and try again. The exact reason is in the log."
+    fail "Could not download GE-Proton, and no Proton was found in Steam.
+
+Reason:
+$(log_reason)"
 }
 
 # ----------------------------------------------------------------------------
@@ -443,7 +484,20 @@ run_win() {   # run_win program.exe [args…]   (in the foreground)
 
 ready() {
     load_conf
-    [[ -n "$UMU" && -x "$UMU" && -n "$PROTON" && -f "$PROTON/proton" && -f "$BNET_EXE" ]]
+    if [[ "$PROTON" == GE-Proton ]]; then   # umu downloaded it: use the concrete folder from now on
+        local p; p="$(PROTON=""; find_proton_installed)" && [[ -n "$p" ]] && { PROTON="$p"; save_conf; }
+    fi
+    [[ -n "$UMU" && -x "$UMU" && -n "$PROTON" && ( "$PROTON" == GE-Proton || -f "$PROTON/proton" ) && -f "$BNET_EXE" ]]
+}
+
+find_proton_installed() {   # newest installed GE-Proton folder, if any (prints it)
+    local d p; local -a ge=()
+    shopt -s nullglob
+    while IFS= read -r d; do
+        for p in "$d"/GE-Proton*; do [[ -f "$p/proton" ]] && ge+=("$p"); done
+    done < <(compat_dirs)
+    shopt -u nullglob
+    ((${#ge[@]})) && newest_dir "${ge[@]}"
 }
 
 prefix_pids() {   # prefix_pids [regex] -> PIDs of Windows programs running in OUR prefix
