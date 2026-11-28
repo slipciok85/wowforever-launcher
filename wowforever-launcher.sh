@@ -8,13 +8,14 @@
 #     bash wowforever-launcher.sh            first run = installation
 #     wowforever                             launcher menu
 #     wowforever play                        launch the game immediately
-#     wowforever bnet | addons | stop | log | uninstall | help
+#     wowforever bnet | addons | stop | update | log | uninstall | help
 # =============================================================================
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.0.0"
+VERSION="1.2.0"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
+REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 BASE="$DATA/wowforever-launcher"
@@ -23,6 +24,7 @@ TOOLS="$BASE/tools"
 CACHE="$BASE/cache"
 CONF="$BASE/launcher.conf"
 LOG="$BASE/launcher.log"
+LOG_MAX_BYTES=$((5 * 1024 * 1024))
 BIN="$HOME/.local/bin/wowforever"
 APPS="$DATA/applications"
 ICON_DIR="$DATA/icons/hicolor/scalable/apps"
@@ -33,73 +35,112 @@ BNET_EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
 WOW_ROOT="$PREFIX/drive_c/Program Files (x86)/World of Warcraft"
 BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
+GAME_RX='[Ww]ow[A-Za-z0-9_-]*\.exe'       # Wow.exe, WowClassic.exe, … (game client)
+GAME_START_TIMEOUT=180                     # seconds to wait for the game to appear
+INSTALL_TIMEOUT=$((60 * 60))               # seconds to wait for the Battle.net setup
+
 UMU=""
 PROTON=""
+GAME_DIR=""
+GPU_MODE="auto"                            # auto = always use the dedicated GPU if present
+OPTIMIZE="on"                              # on = gaming optimizations (see optimizations())
+TMP_DIRS=()
+trap 'for d in "${TMP_DIRS[@]}"; do rm -rf "$d"; done' EXIT
 
 # ----------------------------------------------------------------------------
 #  Window / message helpers (KDE: kdialog, GNOME: zenity, otherwise terminal)
 # ----------------------------------------------------------------------------
-has_gui() { [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; }
 has()     { command -v "$1" >/dev/null 2>&1; }
+has_gui() { [[ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]]; }
+GUI=""
+if has_gui; then
+    if   has kdialog; then GUI=kdialog
+    elif has zenity;  then GUI=zenity
+    fi
+fi
 
-say()  { printf '\e[1;33m»\e[0m %s\n' "$*"; }
-log()  { mkdir -p "$BASE"; printf '[%(%F %T)T] %s\n' -1 "$*" >>"$LOG"; }
+say() { printf '\e[1;33m»\e[0m %s\n' "$*"; }
+log() { mkdir -p "$BASE"; printf '[%(%F %T)T] %s\n' -1 "$*" >>"$LOG"; }
+
+rotate_log() {   # keep the log small: Wine can be very chatty
+    [[ -f "$LOG" ]] || return 0
+    local size; size="$(stat -c %s "$LOG" 2>/dev/null || echo 0)"
+    (( size > LOG_MAX_BYTES )) && mv -f "$LOG" "$LOG.old"
+    return 0
+}
 
 info() {
     echo "$1"
-    if has_gui; then
-        if   has kdialog; then kdialog --title "$APP" --msgbox "$1" 2>/dev/null
-        elif has zenity;  then zenity --info --title="$APP" --width=420 --text="$1" 2>/dev/null
-        fi
-    fi
+    case "$GUI" in
+        kdialog) kdialog --title "$APP" --msgbox "$1" 2>/dev/null ;;
+        zenity)  zenity --info --title="$APP" --width=420 --text="$1" 2>/dev/null ;;
+    esac
 }
 
 fail() {
     echo "ERROR: $1" >&2
     log "ERROR: $1"
     local msg="$1"$'\n\n'"Details in the log: $LOG"
-    if has_gui; then
-        if   has kdialog;     then kdialog --title "$APP" --error "$msg" 2>/dev/null
-        elif has zenity;      then zenity --error --title="$APP" --width=420 --text="$msg" 2>/dev/null
-        elif has notify-send; then notify-send -a "$APP" "$APP" "$1"
-        fi
-    fi
+    case "$GUI" in
+        kdialog) kdialog --title "$APP" --error "$msg" 2>/dev/null ;;
+        zenity)  zenity --error --title="$APP" --width=420 --text="$msg" 2>/dev/null ;;
+        *)       has notify-send && notify-send -a "$APP" "$APP" "$1" ;;
+    esac
     exit 1
 }
 
 ask() {   # ask "question" -> 0 = yes
-    if has_gui && has kdialog; then kdialog --title "$APP" --yesno "$1" 2>/dev/null; return
-    elif has_gui && has zenity; then zenity --question --title="$APP" --width=420 --text="$1" 2>/dev/null; return
-    fi
+    case "$GUI" in
+        kdialog) kdialog --title "$APP" --yesno "$1" 2>/dev/null; return ;;
+        zenity)  zenity --question --title="$APP" --width=420 --text="$1" 2>/dev/null; return ;;
+    esac
+    [[ -t 0 ]] || return 1
     local a; read -r -p "$1 [y/N] " a; [[ "$a" =~ ^[yY] ]]
 }
 
-notify() { has notify-send && notify-send -a "$APP" -i wowforever-launcher "$APP" "$1" 2>/dev/null || true; }
+notify() { has notify-send && notify-send -a "$APP" -i wowforever-launcher "$APP" "$1" 2>/dev/null; return 0; }
 
 # ----------------------------------------------------------------------------
 #  Configuration
 # ----------------------------------------------------------------------------
-load_conf() { [[ -f "$CONF" ]] && source "$CONF"; return 0; }
+load_conf() {
+    [[ -f "$CONF" ]] || return 0
+    # Plain KEY=value lines; only the known keys are read and nothing is executed.
+    local key val
+    while IFS='=' read -r key val; do
+        case "$key" in
+            UMU|PROTON|GAME_DIR|GPU_MODE|OPTIMIZE) printf -v "$key" '%s' "$val" ;;
+        esac
+    done <"$CONF"
+}
+
 save_conf() {
     mkdir -p "$BASE"
-    { printf 'UMU=%q\n' "$UMU"; printf 'PROTON=%q\n' "$PROTON"; } >"$CONF"
+    {
+        printf 'UMU=%s\n' "$UMU"
+        printf 'PROTON=%s\n' "$PROTON"
+        printf 'GAME_DIR=%s\n' "$GAME_DIR"
+        printf 'GPU_MODE=%s\n' "$GPU_MODE"
+        printf 'OPTIMIZE=%s\n' "$OPTIMIZE"
+    } >"$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 }
 
 # ----------------------------------------------------------------------------
 #  Downloading tools
 # ----------------------------------------------------------------------------
-gh_asset() {   # gh_asset owner/repo regex -> download URL of the latest release
-    curl -fsSL "https://api.github.com/repos/$1/releases/latest" | python3 -c '
-import json, re, sys
-data = json.load(sys.stdin)
-rx = re.compile(sys.argv[1])
-for a in data.get("assets", []):
-    if rx.search(a["name"]):
-        print(a["browser_download_url"]); break
-' "$2"
+gh_assets() {   # gh_assets owner/repo -> "name<TAB>url" lines of the latest release
+    curl -fsSL --retry 2 "https://api.github.com/repos/$1/releases/latest" | python3 -c '
+import json, sys
+for a in json.load(sys.stdin).get("assets", []):
+    print(a["name"] + "\t" + a["browser_download_url"])
+' 2>/dev/null
 }
 
-download() { curl -fL --retry 3 --progress-bar -o "$2" "$1"; }
+pick() { grep -E "^$1"$'\t' | head -n1 | cut -f2; }   # pick regex < gh_assets output
+
+download() { curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$2" "$1"; }
+
+new_tmp() { NEW_TMP="$(mktemp -d)"; TMP_DIRS+=("$NEW_TMP"); }   # result in $NEW_TMP
 
 find_umu() {
     [[ -n "$UMU" && -x "$UMU" ]] && return 0
@@ -107,24 +148,25 @@ find_umu() {
     if [[ -x "$TOOLS/umu/umu-run" ]]; then UMU="$TOOLS/umu/umu-run"; return 0; fi
 
     say "Downloading umu-launcher (runs Windows games through Proton)…"
-    local url tmp
-    url="$(gh_asset Open-Wine-Components/umu-launcher 'zipapp\.tar$')" || true
+    local assets url tmp found
+    assets="$(gh_assets Open-Wine-Components/umu-launcher)"
+    url="$(pick '.*zipapp\.tar' <<<"$assets")"
     [[ -n "$url" ]] || fail "Could not find umu-launcher on GitHub. Check your internet connection."
-    tmp="$(mktemp -d)"
+    new_tmp; tmp="$NEW_TMP"
     download "$url" "$tmp/umu.tar" || fail "Downloading umu-launcher failed."
     tar -xf "$tmp/umu.tar" -C "$tmp" || fail "Extracting umu-launcher failed."
-    local found; found="$(find "$tmp" -type f -name umu-run | head -n1)"
+    found="$(find "$tmp" -type f -name umu-run -print -quit)"
     [[ -n "$found" ]] || fail "The umu-launcher archive does not contain umu-run."
-    rm -rf "$TOOLS/umu"; mkdir -p "$TOOLS"
+    mkdir -p "$TOOLS"; rm -rf "$TOOLS/umu"
     mv "$(dirname "$found")" "$TOOLS/umu"
     chmod +x "$TOOLS/umu/umu-run"
-    rm -rf "$tmp"
     UMU="$TOOLS/umu/umu-run"
 }
 
 find_proton() {
     [[ -n "$PROTON" && -f "$PROTON/proton" ]] && return 0
-    local d best="" cands=()
+    local d p best=""
+    local -a cands=()
     shopt -s nullglob
     for d in "$TOOLS" \
              "$HOME/.steam/steam/compatibilitytools.d" \
@@ -134,23 +176,173 @@ find_proton() {
     done
     shopt -u nullglob
     if ((${#cands[@]})); then
-        # newest version by folder name (GE-Proton10-25 > GE-Proton9-27)
-        best="$(for p in "${cands[@]}"; do printf '%s\t%s\n' "${p##*/}" "$p"; done | sort -V -k1,1 | tail -n1 | cut -f2)"
+        # Newest version by folder name (GE-Proton10-25 > GE-Proton9-27).
+        best="$(for p in "${cands[@]}"; do printf '%s\t%s\n' "${p##*/}" "$p"; done \
+                | sort -t $'\t' -V -k1,1 | tail -n1 | cut -f2)"
+        PROTON="$best"; say "Using the installed ${best##*/}"; return 0
     fi
-    if [[ -n "$best" && -f "$best/proton" ]]; then PROTON="$best"; say "Using existing ${best##*/}"; return 0; fi
 
     say "Downloading GE-Proton (about 500 MB)…"
-    local url name
-    url="$(gh_asset GloriousEggroll/proton-ge-custom '^GE-Proton[0-9-]+\.tar\.gz$')" || true
+    local assets url sum_url name tmp
+    assets="$(gh_assets GloriousEggroll/proton-ge-custom)"
+    url="$(pick 'GE-Proton[0-9-]+\.tar\.gz' <<<"$assets")"
+    sum_url="$(pick 'GE-Proton[0-9-]+\.sha512sum' <<<"$assets")"
     [[ -n "$url" ]] || fail "Could not find GE-Proton on GitHub. Check your internet connection."
     name="${url##*/}"; name="${name%.tar.gz}"
-    mkdir -p "$TOOLS" "$CACHE"
-    download "$url" "$CACHE/$name.tar.gz" || fail "Downloading GE-Proton failed."
+    new_tmp; tmp="$NEW_TMP"
+    download "$url" "$tmp/$name.tar.gz" || fail "Downloading GE-Proton failed."
+
+    if [[ -n "$sum_url" ]] && has sha512sum; then
+        say "Verifying the download…"
+        local expected actual
+        expected="$(curl -fsSL --retry 2 "$sum_url" | awk '{print $1; exit}')"
+        actual="$(sha512sum "$tmp/$name.tar.gz" | awk '{print $1}')"
+        [[ -n "$expected" && "$expected" == "$actual" ]] \
+            || fail "The GE-Proton download is damaged (checksum mismatch). Please try again."
+    fi
+
     say "Extracting ${name}…"
-    tar -xzf "$CACHE/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
-    rm -f "$CACHE/$name.tar.gz"
+    mkdir -p "$TOOLS"
+    tar -xzf "$tmp/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
+    rm -f "$tmp/$name.tar.gz"
     PROTON="$TOOLS/$name"
     [[ -f "$PROTON/proton" ]] || fail "GE-Proton was not extracted correctly."
+}
+
+# ----------------------------------------------------------------------------
+#  Dedicated GPU (laptops / PCs with integrated + dedicated graphics)
+# ----------------------------------------------------------------------------
+GPU_NAME=""
+GPU_VARS=()
+GPU_WRAP=()
+
+gpu_count() {   # number of PCI/display GPUs on the system
+    local c n=0
+    shopt -s nullglob
+    for c in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
+        [[ -e "$c/device/vendor" ]] && (( n++ ))
+    done
+    shopt -u nullglob
+    echo "$n"
+}
+
+detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env vars
+    GPU_NAME=""; GPU_VARS=(); GPU_WRAP=()
+    [[ "$GPU_MODE" == off ]] && { GPU_NAME="(dedicated-GPU selection off)"; return 0; }
+    (( "$(gpu_count)" >= 2 )) || return 0               # single GPU: nothing to choose
+
+    # 1) switcheroo-control (present on Bazzite) launches on the dedicated GPU itself.
+    if has switcherooctl; then
+        GPU_WRAP=(switcherooctl launch --)
+        GPU_NAME="$(switcherooctl list 2>/dev/null | awk '
+            /^Device:/              { name="" }
+            /^[[:space:]]*Name:/    { sub(/^[[:space:]]*Name:[[:space:]]*/, ""); name=$0 }
+            /Discrete:[[:space:]]*yes/ { print name; exit }')"
+        [[ -n "$GPU_NAME" ]] || GPU_NAME="dedicated GPU (switcheroo)"
+        return 0
+    fi
+
+    # 2) Fallback: pick the discrete card from the PCI graphics devices ourselves.
+    local card dev vendor driver vram boot slot best="" best_vram=-1 nvidia=""
+    shopt -s nullglob
+    for card in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
+        [[ -e "$card/device/vendor" ]] || continue
+        dev="$(readlink -f "$card/device")"
+        vendor="$(<"$card/device/vendor")"
+        driver="$(basename "$(readlink -f "$card/device/driver" 2>/dev/null)")"
+        boot="$(cat "$card/device/boot_vga" 2>/dev/null || echo 0)"
+        slot="${dev##*/}"
+        if [[ "$vendor" == 0x10de && "$driver" == nvidia ]]; then nvidia="$slot"; continue; fi
+        vram="$(cat "$card/device/mem_info_vram_total" 2>/dev/null || echo 0)"
+        if [[ "$boot" != 1 ]] && (( vram > best_vram )); then best="$slot"; best_vram="$vram"; fi
+    done
+    shopt -u nullglob
+    if [[ -n "$nvidia" ]]; then
+        GPU_NAME="NVIDIA ($nvidia)"
+        GPU_VARS=(__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only)
+    elif [[ -n "$best" ]]; then
+        GPU_NAME="Dedicated GPU ($best)"
+        best="${best//:/_}"; best="${best//./_}"
+        GPU_VARS=("DRI_PRIME=pci-$best")
+    fi
+}
+
+do_gpu() {   # wowforever gpu [on|off]
+    load_conf
+    case "${1:-}" in
+        on)  GPU_MODE=auto; save_conf ;;
+        off) GPU_MODE=off;  save_conf ;;
+    esac
+    detect_gpu
+    echo "Mode:    $GPU_MODE"
+    echo "GPU:     ${GPU_NAME:-only one GPU found – nothing to switch}"
+    echo "How:     ${GPU_WRAP[*]:-}${GPU_WRAP:+ }${GPU_VARS[*]:-(no change needed)}"
+}
+
+# ----------------------------------------------------------------------------
+#  Gaming optimizations
+# ----------------------------------------------------------------------------
+OPT_VARS=()
+OPT_WRAP=()
+OPT_INFO=()
+PERF_HOLD_PID=""
+
+optimizations() {   # fills OPT_VARS (environment) and OPT_WRAP (command wrapper)
+    OPT_VARS=(); OPT_WRAP=(); OPT_INFO=()
+    [[ "$OPTIMIZE" == off ]] && { OPT_INFO=("off"); return 0; }
+
+    # NTSYNC: the fastest Windows synchronisation in the Linux kernel (Bazzite has it).
+    # Without /dev/ntsync, Proton keeps using fsync/esync on its own.
+    if [[ -e /dev/ntsync ]]; then OPT_VARS+=(PROTON_USE_NTSYNC=1); OPT_INFO+=("NTSYNC"); else OPT_INFO+=("fsync"); fi
+
+    # NVIDIA: DLSS and Reflex through NVAPI.
+    if [[ "${GPU_VARS[*]:-}" == *nvidia* || ( ${#GPU_VARS[@]} -eq 0 && -e /proc/driver/nvidia/version ) ]]; then
+        OPT_VARS+=(PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1); OPT_INFO+=("NVAPI (DLSS/Reflex)")
+    fi
+
+    # Shader caches in one place, so they survive Proton updates (fewer stutters).
+    mkdir -p "$BASE/shadercache"
+    OPT_VARS+=(DXVK_STATE_CACHE_PATH="$BASE/shadercache"
+               VKD3D_SHADER_CACHE_PATH="$BASE/shadercache"
+               MESA_SHADER_CACHE_MAX_SIZE=10G __GL_SHADER_DISK_CACHE_SIZE=10737418240
+               __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1)
+    OPT_INFO+=("large shader cache")
+
+    # Feral GameMode: CPU governor, I/O and scheduler tuned while the game runs.
+    if has gamemoderun; then OPT_WRAP=(gamemoderun); OPT_INFO+=("GameMode"); fi
+    return 0
+}
+
+perf_profile_on() {   # hold the "performance" power profile while the game runs
+    [[ "$OPTIMIZE" == off ]] && return 0
+    has powerprofilesctl || return 0
+    powerprofilesctl launch -p performance -r "WoW Forever" -- sleep infinity >/dev/null 2>&1 &
+    PERF_HOLD_PID=$!
+    disown "$PERF_HOLD_PID" 2>/dev/null || true
+    sleep 1
+    kill -0 "$PERF_HOLD_PID" 2>/dev/null || PERF_HOLD_PID=""
+    [[ -n "$PERF_HOLD_PID" ]] && log "power profile: performance"
+    return 0
+}
+
+perf_profile_off() {
+    [[ -n "$PERF_HOLD_PID" ]] || return 0
+    pkill -P "$PERF_HOLD_PID" 2>/dev/null; kill "$PERF_HOLD_PID" 2>/dev/null
+    PERF_HOLD_PID=""
+    log "power profile: released"
+}
+
+do_optimize() {   # wowforever optimize [on|off]
+    load_conf
+    case "${1:-}" in
+        on)  OPTIMIZE=on;  save_conf ;;
+        off) OPTIMIZE=off; save_conf ;;
+    esac
+    detect_gpu; optimizations
+    echo "Gaming optimizations: $OPTIMIZE"
+    echo "Active:  ${OPT_INFO[*]:-none}"
+    has powerprofilesctl && [[ "$OPTIMIZE" != off ]] && echo "Power:   performance profile while the game runs"
+    echo "Env:     ${OPT_VARS[*]:-}"
 }
 
 # ----------------------------------------------------------------------------
@@ -158,73 +350,134 @@ find_proton() {
 # ----------------------------------------------------------------------------
 run_win() {   # run_win program.exe [args…]   (in the foreground)
     mkdir -p "$PREFIX"
-    log "run: $*"
-    env WINEPREFIX="$PREFIX" \
+    detect_gpu
+    optimizations
+    # GameMode only for the game launch (RUN_WRAP=1), not while Battle.net idles.
+    local -a wrap=()
+    [[ "${RUN_WRAP:-0}" == 1 ]] && wrap=("${OPT_WRAP[@]}")
+    log "run: $* | gpu: ${GPU_NAME:-default} | optimizations: ${OPT_INFO[*]:-}"
+    env "${GPU_VARS[@]}" "${OPT_VARS[@]}" \
+        WINEPREFIX="$PREFIX" \
         GAMEID="umu-default" \
         PROTONPATH="$PROTON" \
         STORE="battlenet" \
-        PROTON_ENABLE_NVAPI=1 \
-        "$UMU" "$@" >>"$LOG" 2>&1
+        WINEDEBUG="${WINEDEBUG:--all}" \
+        "${GPU_WRAP[@]}" "${wrap[@]}" "$UMU" "$@" >>"$LOG" 2>&1 </dev/null
 }
-
-run_win_bg() { ( run_win "$@" & ) ; }   # detached from the launcher window
 
 ready() {
     load_conf
     [[ -n "$UMU" && -x "$UMU" && -n "$PROTON" && -f "$PROTON/proton" && -f "$BNET_EXE" ]]
 }
 
-forever_dir() {   # WoW Forever folder in the World of Warcraft install (e.g. _forever_)
-    [[ -d "$WOW_ROOT" ]] || return 1
-    find "$WOW_ROOT" -maxdepth 1 -mindepth 1 -type d -iname '_*forever*_' | head -n1
+prefix_pids() {   # prefix_pids [regex] -> PIDs of Windows programs running in OUR prefix
+    local rx="${1:-\\.exe}" pid
+    for pid in $(pgrep -u "$UID" -f "$rx" 2>/dev/null); do
+        [[ -r "/proc/$pid/environ" ]] || continue
+        tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null \
+            | grep -qxF -e "WINEPREFIX=$PREFIX" -e "WINEPREFIX=$PREFIX/" \
+                        -e "WINEPREFIX=$PREFIX/pfx" -e "WINEPREFIX=$PREFIX/pfx/" \
+                        -e "STEAM_COMPAT_DATA_PATH=$PREFIX" \
+            && echo "$pid"
+    done
 }
 
-bnet_running() { pgrep -u "$UID" -f 'Battle\.net\.exe' >/dev/null 2>&1; }
+game_running() { [[ -n "$(prefix_pids "$GAME_RX")" ]]; }
+bnet_running() { [[ -n "$(prefix_pids 'Battle\.net\.exe')" ]]; }
+any_running()  { [[ -n "$(prefix_pids)" ]]; }
+
+find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the config
+    [[ -n "$GAME_DIR" && -d "$GAME_DIR" ]] && { printf '%s' "$GAME_DIR"; return 0; }
+    [[ -d "$PREFIX/drive_c" ]] || return 1
+    local d
+    # The default place first, then any "World of Warcraft" folder in the prefix.
+    d="$(find "$WOW_ROOT" -maxdepth 1 -mindepth 1 -type d -iname '_*forever*_' -print -quit 2>/dev/null)"
+    [[ -n "$d" ]] || d="$(find "$PREFIX/drive_c" -maxdepth 5 -type d -iname '_*forever*_' \
+                          -path '*World of Warcraft*' -print -quit 2>/dev/null)"
+    [[ -n "$d" ]] || return 1
+    GAME_DIR="$d"; save_conf
+    printf '%s' "$d"
+}
 
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
 do_play() {
     ready || fail "The launcher is not installed. Run: wowforever install"
-    if [[ -z "$(forever_dir)" ]]; then
-        if ask "WoW Forever does not seem to be installed yet.
+    rotate_log
+    if game_running; then notify "WoW Forever is already running."; return 0; fi
 
-Open Battle.net to sign in and install the game?
-(World of Warcraft → game version → WoW Forever → Install)"; then
-            do_bnet
-        fi
-        return
-    fi
     notify "Starting WoW Forever…"
     log "play"
     # Battle.net reuses the saved login and starts the game straight away.
-    run_win_bg "$BNET_EXE" --exec="launch $PRODUCT_CODE"
+    # If the game is not installed yet, Battle.net simply opens on its page.
+    RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" &
+    disown 2>/dev/null || true
+
+    # Stay alive while the game runs, so Steam (Gaming Mode) knows it is running.
+    local i
+    for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
+        game_running && break
+        sleep 2
+    done
+    if game_running; then
+        log "game started"
+        perf_profile_on
+        while game_running; do sleep 5; done
+        perf_profile_off
+        log "game closed"
+        # In Gaming Mode close Battle.net too, so no stray window is left behind.
+        [[ -n "${SteamGameId:-}${SteamAppId:-}" ]] && do_stop quiet
+    elif [[ -n "${SteamGameId:-}${SteamAppId:-}" ]]; then
+        # Game did not start (e.g. not installed): keep Steam attached to Battle.net.
+        while any_running; do sleep 5; done
+    fi
+    return 0
 }
 
 do_bnet() {
     ready || fail "The launcher is not installed. Run: wowforever install"
+    rotate_log
     notify "Opening Battle.net…"
-    run_win_bg "$BNET_EXE"
+    run_win "$BNET_EXE" &
+    disown 2>/dev/null || true
 }
 
 do_addons() {
-    local f; f="$(forever_dir)"
-    [[ -n "$f" ]] || fail "WoW Forever is not installed yet, so there is no AddOns folder."
+    load_conf
+    local f; f="$(find_game_dir)"
+    if [[ -z "$f" ]]; then
+        [[ -d "$WOW_ROOT" ]] \
+            || fail "WoW Forever is not installed yet, so there is no AddOns folder."
+        # Folder name not recognised: open the World of Warcraft folder instead.
+        xdg-open "$WOW_ROOT" >/dev/null 2>&1 &
+        return 0
+    fi
     mkdir -p "$f/Interface/AddOns"
     xdg-open "$f/Interface/AddOns" >/dev/null 2>&1 &
 }
 
-do_stop() {
+do_stop() {   # do_stop [quiet]
     load_conf
+    local pids
     if [[ -n "$PROTON" && -x "$PROTON/files/bin/wineserver" ]]; then
         WINEPREFIX="$PREFIX" "$PROTON/files/bin/wineserver" -k >>"$LOG" 2>&1 || true
     fi
     sleep 1
-    pkill -u "$UID" -f 'Battle\.net\.exe|Agent\.exe|Wow\.exe|WowClassic\.exe|WowForever\.exe' 2>/dev/null || true
-    notify "Battle.net and the game have been closed."
+    pids="$(prefix_pids)"
+    if [[ -n "$pids" ]]; then
+        # shellcheck disable=SC2086
+        kill $pids 2>/dev/null; sleep 2
+        pids="$(prefix_pids)"
+        # shellcheck disable=SC2086
+        [[ -n "$pids" ]] && kill -9 $pids 2>/dev/null
+    fi
+    log "stop"
+    [[ "${1:-}" == quiet ]] || notify "Battle.net and the game have been closed."
+    return 0
 }
 
-do_log() { xdg-open "$LOG" >/dev/null 2>&1 & }
+do_log() { [[ -f "$LOG" ]] || : >"$LOG"; xdg-open "$LOG" >/dev/null 2>&1 & }
 
 write_icon() {
     mkdir -p "$ICON_DIR"
@@ -278,7 +531,7 @@ Exec="$BIN" addons
 Name=Close Battle.net and the game
 Exec="$BIN" stop
 EOF
-    # Separate "play" entry – handy for Steam (Add a non-Steam game) and Gaming Mode.
+    # Separate "play" entry – handy for Steam (Add a Non-Steam Game) and Gaming Mode.
     cat >"$APPS/wowforever-play.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -289,28 +542,35 @@ Icon=wowforever-launcher
 Terminal=false
 Categories=Game;
 EOF
-    has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+    has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1
+    return 0
+}
+
+install_self() {   # copy this script to ~/.local/bin/wowforever
+    local self; self="$(readlink -f "${BASH_SOURCE[0]}")"
+    mkdir -p "$(dirname "$BIN")"
+    if [[ "$self" != "$(readlink -f "$BIN" 2>/dev/null)" ]]; then
+        cp -f "$self" "$BIN.tmp" && chmod +x "$BIN.tmp" && mv -f "$BIN.tmp" "$BIN"
+    fi
 }
 
 do_install() {
     [[ $EUID -ne 0 ]] || fail "Do not run the launcher as root (no sudo)."
-    local t; for t in curl tar python3 find; do has "$t" || fail "Missing program: $t"; done
+    local t; for t in curl tar python3 find pgrep; do has "$t" || fail "Missing program: $t"; done
 
     say "$APP $VERSION – installation"
-    mkdir -p "$BASE" "$TOOLS" "$CACHE" "$(dirname "$BIN")"
+    mkdir -p "$BASE" "$TOOLS" "$CACHE"
+    rotate_log
     load_conf
 
     # 1) The launcher itself in ~/.local/bin
-    local self; self="$(readlink -f "${BASH_SOURCE[0]}")"
-    if [[ "$self" != "$(readlink -f "$BIN" 2>/dev/null)" ]]; then
-        cp -f "$self" "$BIN"; chmod +x "$BIN"
-    fi
+    install_self
 
     # 2) umu-launcher + GE-Proton
     find_umu
     find_proton
     save_conf
-    log "umu=$UMU proton=$PROTON"
+    log "install: umu=$UMU proton=$PROTON"
 
     # 3) Shortcuts and icon
     write_icon
@@ -333,14 +593,22 @@ After the installation:
 2. Choose World of Warcraft → game version → WoW Forever.
 3. Click Install and wait for the game to download.
 
-From then on start the game with the \"WoW Forever\" shortcut – no password needed."
+From then on, start the game with the \"WoW Forever\" shortcut – no password needed."
 
         say "Starting the Battle.net installer (this can take a while)…"
-        run_win "$CACHE/Battle.net-Setup.exe" --lang=enUS --installpath="$BNET_WIN_DIR"
+        run_win "$CACHE/Battle.net-Setup.exe" --lang=enUS --installpath="$BNET_WIN_DIR" &
+        local setup_pid=$! waited=0
+        # Battle.net starts on its own after the setup and keeps running, so do not
+        # wait for the setup process to exit – only until Battle.net.exe exists.
+        while [[ ! -f "$BNET_EXE" ]] && kill -0 "$setup_pid" 2>/dev/null && (( waited < INSTALL_TIMEOUT )); do
+            sleep 3; (( waited += 3 ))
+        done
+        disown "$setup_pid" 2>/dev/null || true
     fi
 
     if [[ -f "$BNET_EXE" ]]; then
         rm -f "$CACHE/Battle.net-Setup.exe"
+        log "install: done"
         info "All done! 🎉
 
 Your application menu now has:
@@ -354,51 +622,73 @@ Run it again: wowforever install"
     fi
 }
 
+do_update() {   # fetch the newest launcher from GitHub
+    say "Checking for a new version…"
+    local tmp new_ver
+    new_tmp; tmp="$NEW_TMP"
+    download "$REPO_RAW" "$tmp/wowforever" || fail "Could not download the new version."
+    bash -n "$tmp/wowforever" 2>/dev/null && grep -q '^APP="WoW Forever Launcher"' "$tmp/wowforever" \
+        || fail "The downloaded file is not a valid launcher."
+    new_ver="$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$tmp/wowforever" | head -n1)"
+    if [[ "$new_ver" == "$VERSION" ]]; then
+        info "You already have the newest version ($VERSION)."
+        return 0
+    fi
+    mkdir -p "$(dirname "$BIN")"
+    # Replace atomically (new file + rename), so a running copy is never overwritten mid-read.
+    cp -f "$tmp/wowforever" "$BIN.tmp" && chmod 755 "$BIN.tmp" && mv -f "$BIN.tmp" "$BIN" \
+        || fail "Could not replace $BIN."
+    write_icon; write_desktop
+    log "update: $VERSION -> $new_ver"
+    info "Updated from $VERSION to $new_ver."
+}
+
 do_uninstall() {
     ask "Remove WoW Forever Launcher TOGETHER with its prefix?
 
 This also deletes Battle.net and the downloaded game from:
 $BASE" || return 0
-    do_stop >/dev/null 2>&1 || true
+    do_stop quiet
     rm -rf "$BASE"
     rm -f "$APPS/wowforever-launcher.desktop" "$APPS/wowforever-play.desktop" "$ICON" "$BIN"
-    has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+    has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1
     info "The launcher has been removed."
 }
 
 do_menu() {
     ready || { do_install; return; }
-    local state="Battle.net: not running"
+    local state="Battle.net: not running" game="WoW Forever: not found yet"
     bnet_running && state="Battle.net: running"
-    local game="WoW Forever: not installed"
-    [[ -n "$(forever_dir)" ]] && game="WoW Forever: ready to play"
-    local text="$state  •  $game" choice=""
-
-    if has_gui && has kdialog; then
-        choice="$(kdialog --title "$APP" --menu "$text" \
-            play   "▶  Play" \
-            bnet   "Open Battle.net (sign-in, updates, settings)" \
-            addons "AddOns folder" \
-            stop   "Close Battle.net and the game" \
-            log    "Show log" \
-            uninstall "Uninstall launcher" 2>/dev/null)"
-    elif has_gui && has zenity; then
-        choice="$(zenity --list --title="$APP" --text="$text" --width=460 --height=340 \
-            --column=id --column="Action" --hide-column=1 --print-column=1 \
-            play   "▶  Play" \
-            bnet   "Open Battle.net (sign-in, updates, settings)" \
-            addons "AddOns folder" \
-            stop   "Close Battle.net and the game" \
-            log    "Show log" \
-            uninstall "Uninstall launcher" 2>/dev/null)"
-    else
-        echo "$text"
-        select c in play bnet addons stop log uninstall; do choice="$c"; break; done
+    if game_running; then game="WoW Forever: running"
+    elif [[ -n "$(find_game_dir)" ]]; then game="WoW Forever: ready to play"
     fi
+    local text="$state  •  $game" choice=""
+    local -a items=(
+        play      "▶  Play"
+        bnet      "Open Battle.net (sign-in, updates, settings)"
+        addons    "AddOns folder"
+        stop      "Close Battle.net and the game"
+        update    "Update the launcher"
+        log       "Show log"
+        uninstall "Uninstall launcher"
+    )
+
+    case "$GUI" in
+        kdialog)
+            choice="$(kdialog --title "$APP $VERSION" --menu "$text" "${items[@]}" 2>/dev/null)" ;;
+        zenity)
+            choice="$(zenity --list --title="$APP $VERSION" --text="$text" --width=460 --height=380 \
+                --column=id --column="Action" --hide-column=1 --print-column=1 \
+                "${items[@]}" 2>/dev/null)" ;;
+        *)
+            echo "$text"
+            local c
+            select c in play bnet addons stop update log uninstall; do choice="$c"; break; done ;;
+    esac
 
     case "$choice" in
-        play) do_play ;; bnet) do_bnet ;; addons) do_addons ;;
-        stop) do_stop ;; log) do_log ;; uninstall) do_uninstall ;;
+        play) do_play ;; bnet) do_bnet ;; addons) do_addons ;; stop) do_stop ;;
+        update) do_update ;; log) do_log ;; uninstall) do_uninstall ;;
         *) : ;;
     esac
 }
@@ -407,14 +697,17 @@ usage() {
     cat <<EOF
 $APP $VERSION
 
-  wowforever              launcher menu (installs on first run)
-  wowforever play         start WoW Forever right away
-  wowforever bnet         open Battle.net
-  wowforever addons       open the Interface/AddOns folder
-  wowforever stop         close Battle.net and the game
-  wowforever install      install / repair
-  wowforever log          show the log
-  wowforever uninstall    remove the launcher, prefix and game
+  wowforever              Launcher menu (installs on the first run)
+  wowforever play         Start WoW Forever right away
+  wowforever bnet         Open Battle.net
+  wowforever addons       Open the Interface/AddOns folder
+  wowforever stop         Close Battle.net and the game
+  wowforever install      Install / repair
+  wowforever update       Update the launcher from GitHub
+  wowforever gpu [on|off]       Use the dedicated GPU for the game (on by default)
+  wowforever optimize [on|off]  Gaming optimizations (on by default)
+  wowforever log          Show the log
+  wowforever uninstall    Remove the launcher, the prefix and the game
 EOF
 }
 
@@ -426,8 +719,12 @@ case "${1:-menu}" in
     addons)    do_addons ;;
     stop)      do_stop ;;
     install)   do_install ;;
+    update)    do_update ;;
+    gpu)       shift; do_gpu "$@" ;;
+    optimize|optimise) shift; do_optimize "$@" ;;
     log)       do_log ;;
     uninstall) do_uninstall ;;
     -h|--help|help) usage ;;
+    -v|--version)   echo "$VERSION" ;;
     *) usage; exit 1 ;;
 esac

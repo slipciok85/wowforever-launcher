@@ -22,7 +22,10 @@
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
-- **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game.
+- **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. The launcher stays attached while the game runs, so Steam shows the correct playing status.
+- **Dedicated GPU, always**: On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `switcherooctl`, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
+- **Gaming optimizations**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
+- **Self-updating**: `wowforever update` pulls the newest launcher straight from GitHub.
 - **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
 - Everything lives in `~/.local/share/wowforever-launcher`. No root, no `rpm-ostree`, no system changes. Works on immutable distros.
 
@@ -65,6 +68,9 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever addons` | Open the `Interface/AddOns` folder |
 | `wowforever stop` | Close Battle.net and the game |
 | `wowforever install` | Install / repair |
+| `wowforever update` | Update the launcher from GitHub |
+| `wowforever gpu [on\|off]` | Use the dedicated GPU for the game (on by default) |
+| `wowforever optimize [on\|off]` | Gaming optimizations (on by default) |
 | `wowforever log` | Open the log file |
 | `wowforever uninstall` | Remove the launcher, the prefix **and the game** |
 
