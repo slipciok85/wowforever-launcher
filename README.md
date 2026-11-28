@@ -19,11 +19,11 @@
 
 ## Features
 
-- **Installs everything from scratch**: downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
-- **One-click play**: the **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
+- **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
+- **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
-- **Steam Gaming Mode**: add the **WoW Forever** shortcut as a non-Steam game.
-- **Your password stays with Blizzard**: the launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
+- **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game.
+- **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
 - Everything lives in `~/.local/share/wowforever-launcher`. No root, no `rpm-ostree`, no system changes. Works on immutable distros.
 
 ## Installation
@@ -35,11 +35,11 @@ curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main
 bash /tmp/wowforever-launcher.sh
 ```
 
-The first run:
+On the first run, the launcher:
 
-1. downloads umu-launcher and GE-Proton (~500 MB),
-2. downloads the official Battle.net installer and runs it in the prefix,
-3. adds **WoW Forever** and **WoW Forever Launcher** to your application menu.
+1. Downloads umu-launcher and GE-Proton (~500 MB).
+2. Downloads the official Battle.net installer and runs it in the prefix.
+3. Adds **WoW Forever** and **WoW Forever Launcher** to your application menu.
 
 Then in Battle.net:
 
@@ -47,13 +47,13 @@ Then in Battle.net:
 2. Pick **World of Warcraft → game version → WoW Forever**.
 3. Click **Install** and wait for the download.
 
-From now on start the game with the **WoW Forever** shortcut.
+From now on, start the game with the **WoW Forever** shortcut.
 
 > The first launch can take a few minutes while Proton sets up the prefix and the Steam Runtime.
 
 ### Steam Gaming Mode
 
-In Desktop Mode open Steam → **Games → Add a Non-Steam Game to My Library…** → tick **WoW Forever** → **Add Selected Programs**.
+In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library…** → tick **WoW Forever** → **Add Selected Programs**.
 
 ## Usage
 
@@ -72,22 +72,22 @@ In Desktop Mode open Steam → **Games → Add a Non-Steam Game to My Library…
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/bin/wowforever` | the launcher |
+| `~/.local/bin/wowforever` | The launcher |
 | `~/.local/share/wowforever-launcher/prefix` | Proton prefix (Battle.net + game) |
 | `~/.local/share/wowforever-launcher/tools` | umu-launcher and GE-Proton |
-| `~/.local/share/wowforever-launcher/launcher.log` | log |
-| `~/.local/share/applications/wowforever-*.desktop` | menu shortcuts |
+| `~/.local/share/wowforever-launcher/launcher.log` | Log file |
+| `~/.local/share/applications/wowforever-*.desktop` | Menu shortcuts |
 
 ## Troubleshooting
 
-- **Blank or frozen Battle.net window**: close it with `wowforever stop` and open it again with `wowforever bnet`. The first start is often the slow one.
-- **"WoW Forever is not installed yet"**: install the game in Battle.net first (game version menu → WoW Forever).
-- **Something else**: run `wowforever log` and attach the end of the log to an [issue](../../issues).
+- **Blank or frozen Battle.net window**: Close it with `wowforever stop` and open it again with `wowforever bnet`. The first start is often the slow one.
+- **"WoW Forever is not installed yet"**: Install the game in Battle.net first (game version menu → WoW Forever).
+- **Something else**: Run `wowforever log` and attach the end of the log to an [issue](../../issues).
 
 ## Requirements
 
-`bash`, `curl`, `tar`, `python3` and a Vulkan-capable GPU driver. All of these are included in Bazzite.
-`kdialog` or `zenity` for the windows (optional; without them the launcher works in the terminal).
+- Required: `bash`, `curl`, `tar`, `python3` and a Vulkan-capable GPU driver. All of these are included in Bazzite.
+- Optional: `kdialog` or `zenity` for the windows. Without them, the launcher works in the terminal.
 
 ## Disclaimer
 
