@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.6"
+VERSION="1.4.7"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -846,7 +846,15 @@ do_update() {   # fetch the newest launcher from GitHub
     say "Checking for a new version…"
     local tmp new_ver
     new_tmp; tmp="$NEW_TMP"
-    download "$REPO_RAW" "$tmp/wowforever" || fail "Could not download the new version."
+    # raw.githubusercontent.com caches ".../main/..." for a few minutes after a push.
+    # Ask GitHub for the newest commit and download that exact, never-stale version.
+    local sha url="$REPO_RAW"
+    sha="$(curl -fsSL --retry 2 --connect-timeout 15 \
+            "https://api.github.com/repos/slipciok85/wowforever-launcher/commits/main" 2>>"$LOG" \
+           | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])' 2>/dev/null)"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && url="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/$sha/wowforever-launcher.sh"
+    log "update: $url"
+    download "$url" "$tmp/wowforever" || fail "Could not download the new version."
     bash -n "$tmp/wowforever" 2>/dev/null && grep -q '^APP="WoW Forever Launcher"' "$tmp/wowforever" \
         || fail "The downloaded file is not a valid launcher."
     new_ver="$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$tmp/wowforever" | head -n1)"
