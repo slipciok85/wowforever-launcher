@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.2.0"
+VERSION="1.3.0"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -29,6 +29,7 @@ BIN="$HOME/.local/bin/wowforever"
 APPS="$DATA/applications"
 ICON_DIR="$DATA/icons/hicolor/scalable/apps"
 ICON="$ICON_DIR/wowforever-launcher.svg"
+UI_DIR="$BASE/ui"
 
 BNET_WIN_DIR='C:\Program Files (x86)\Battle.net'
 BNET_EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
@@ -508,7 +509,7 @@ Type=Application
 Name=WoW Forever Launcher
 GenericName=Game launcher
 Comment=Launch World of Warcraft: Forever through Battle.net (Proton)
-Exec="$BIN" menu
+Exec="$BIN" ui
 Icon=wowforever-launcher
 Terminal=false
 Categories=Game;
@@ -572,9 +573,10 @@ do_install() {
     save_conf
     log "install: umu=$UMU proton=$PROTON"
 
-    # 3) Shortcuts and icon
+    # 3) Shortcuts, icon and the launcher window
     write_icon
     write_desktop
+    write_ui
 
     # 4) Battle.net
     if [[ -f "$BNET_EXE" ]]; then
@@ -697,7 +699,8 @@ usage() {
     cat <<EOF
 $APP $VERSION
 
-  wowforever              Launcher menu (installs on the first run)
+  wowforever              Battle.net-style launcher window (installs on first run)
+  wowforever menu         Simple text/KDE menu instead of the window
   wowforever play         Start WoW Forever right away
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
@@ -712,8 +715,487 @@ EOF
 }
 
 # ----------------------------------------------------------------------------
-case "${1:-menu}" in
+# ----------------------------------------------------------------------------
+#  Launcher window (local web UI)
+# ----------------------------------------------------------------------------
+write_ui() {   # write the window's files (server + page) into $UI_DIR
+    mkdir -p "$UI_DIR"
+    cat >"$UI_DIR/wowforever-ui.py" <<'__WOWUI_PY__'
+#!/usr/bin/env python3
+# Local web UI for WoW Forever Launcher.
+# Serves a Battle.net-style window on 127.0.0.1 and calls back into the
+# `wowforever` shell launcher. It never handles your Blizzard password:
+# signing in happens in the real Battle.net window (once, "Remember me").
+import json
+import os
+import secrets
+import socketserver
+import subprocess
+import threading
+import urllib.parse
+from http.server import BaseHTTPRequestHandler
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BIN = os.environ.get("WOWFOREVER_BIN") or os.path.expanduser("~/.local/bin/wowforever")
+TOKEN = secrets.token_urlsafe(16)
+
+# endpoint -> fixed argument list for `wowforever`. No user text is ever
+# passed to the shell, so the API cannot be used to run arbitrary commands.
+ACTIONS = {
+    "play":    ["play"],
+    "signin":  ["bnet"],
+    "stop":    ["stop"],
+    "addons":  ["addons"],
+    "update":  ["update"],
+    "install": ["install"],
+}
+
+
+def spawn(args):
+    """Run `wowforever <args>` detached; never block the request."""
+    try:
+        subprocess.Popen(
+            [BIN, *args],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def status():
+    try:
+        out = subprocess.run([BIN, "status"], capture_output=True, text=True,
+                             timeout=20).stdout.strip()
+        return json.loads(out)
+    except Exception:
+        return {"installed": False, "error": True}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    # --- guards -------------------------------------------------------------
+    def _host_ok(self):
+        host = self.headers.get("Host", "").split(":")[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def _auth(self, q):
+        tok = (q.get("t", [""])[0]) or self.headers.get("X-Token", "")
+        return bool(tok) and secrets.compare_digest(tok, TOKEN)
+
+    def _send(self, code, body=b"", ctype="text/plain"):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if body:
+            try:
+                self.wfile.write(body)
+            except BrokenPipeError:
+                pass
+
+    # --- routes -------------------------------------------------------------
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        if not self._host_ok():
+            return self._send(403, "forbidden")
+        if u.path in ("/", "/index.html"):
+            try:
+                with open(os.path.join(HERE, "index.html"), "rb") as f:
+                    return self._send(200, f.read(), "text/html; charset=utf-8")
+            except OSError:
+                return self._send(500, "ui missing")
+        if u.path == "/api/status":
+            if not self._auth(q):
+                return self._send(403, "forbidden")
+            return self._send(200, json.dumps(status()), "application/json")
+        return self._send(404, "not found")
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        if not self._host_ok() or not self._auth(q):
+            return self._send(403, "forbidden")
+        name = u.path[5:] if u.path.startswith("/api/") else ""
+        if name in ("gpu", "optimize"):
+            mode = q.get("mode", [""])[0]
+            if mode not in ("on", "off"):
+                return self._send(400, "bad mode")
+            spawn([name, mode])
+            return self._send(200, '{"ok":true}', "application/json")
+        if name == "quit":
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return self._send(200, "bye")
+        if name in ACTIONS:
+            spawn(ACTIONS[name])
+            return self._send(200, '{"ok":true}', "application/json")
+        return self._send(404, "not found")
+
+
+def main():
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    port = srv.server_address[1]
+    # First line of stdout is the URL the launcher opens.
+    print(f"http://127.0.0.1:{port}/?t={TOKEN}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
+__WOWUI_PY__
+    cat >"$UI_DIR/index.html" <<'__WOWUI_HTML__'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WoW Forever Launcher</title>
+<style>
+  :root{
+    --bg:#0a0d14; --bg2:#0e131d; --rail:#0c111a; --panel:#141b28; --panel2:#1a2230;
+    --line:#242e40; --text:#e9edf5; --muted:#8c97ab; --dim:#5f6b7f;
+    --blue:#1c9bff; --blue-hi:#5bb8ff; --blue-lo:#1374d6;
+    --gold:#e0a93a; --gold-hi:#ffe7a3; --ok:#51d08a; --off:#6b7688;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--text);
+    font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
+    overflow:hidden;user-select:none;-webkit-user-select:none}
+  .app{display:grid;grid-template-columns:68px 1fr;height:100vh}
+
+  /* ---- left rail ---- */
+  .rail{background:var(--rail);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:14px}
+  .rail .logo{width:42px;height:42px;filter:drop-shadow(0 0 10px rgba(224,169,58,.35))}
+  .rail .tiles{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+  .tile{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);
+    background:linear-gradient(180deg,#1b2534,#121926);display:grid;place-items:center;
+    color:var(--muted);position:relative}
+  .tile.active{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue) inset, 0 0 14px rgba(28,155,255,.25)}
+  .tile.active::before{content:"";position:absolute;left:-10px;top:50%;transform:translateY(-50%);
+    width:3px;height:20px;border-radius:2px;background:var(--blue)}
+  .tile svg{width:22px;height:22px}
+  .rail .spacer{flex:1}
+  .rail .gear{color:var(--muted);cursor:pointer;width:38px;height:38px;border-radius:10px;display:grid;place-items:center}
+  .rail .gear:hover{color:var(--text);background:var(--panel)}
+
+  /* ---- main ---- */
+  .main{position:relative;display:flex;flex-direction:column;min-width:0;
+    background:
+      radial-gradient(900px 500px at 70% -10%, #1a2740 0%, transparent 60%),
+      linear-gradient(180deg,var(--bg2),var(--bg))}
+  .topbar{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);
+    background:rgba(10,13,20,.6);backdrop-filter:blur(6px)}
+  .topbar .brand{font-weight:700;letter-spacing:.3px}
+  .topbar .brand span{color:var(--gold)}
+  .topbar .grow{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);
+    border-radius:999px;background:var(--panel);color:var(--muted);font-size:12.5px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--off);box-shadow:0 0 0 0 rgba(0,0,0,0)}
+  .dot.on{background:var(--ok);box-shadow:0 0 10px rgba(81,208,138,.7)}
+  .signin{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);
+    color:var(--text);cursor:pointer;font-weight:600;font-size:12.5px}
+  .signin:hover{border-color:var(--blue);color:var(--blue-hi)}
+
+  /* ---- hero ---- */
+  .hero{flex:1;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+  .emblem{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:.5}
+  .emblem svg{width:min(52vh,520px);height:auto;filter:drop-shadow(0 14px 40px rgba(0,0,0,.6))}
+  .hero .fade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 35%,rgba(8,11,17,.82) 78%,var(--bg) 100%)}
+  .hero .inner{position:relative;padding:28px;display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap}
+  .title h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(26px,4.4vw,46px);line-height:1.05;
+    letter-spacing:.5px}
+  .title h1 b{display:block;font-weight:400;
+    background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .title p{color:var(--muted);margin-top:8px;max-width:46ch}
+  .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
+  .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch}
+
+  .play{--c:var(--blue);min-width:190px;padding:0 30px;height:58px;border:0;border-radius:10px;cursor:pointer;
+    font-size:19px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#04121f;
+    background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
+    box-shadow:0 10px 26px rgba(28,155,255,.35),0 1px 0 rgba(255,255,255,.4) inset;transition:.12s}
+  .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
+  .play:active{transform:translateY(0)}
+  .play.install{background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+    box-shadow:0 10px 26px rgba(224,169,58,.3),0 1px 0 rgba(255,255,255,.4) inset;color:#1b1206}
+  .play.busy{background:linear-gradient(180deg,#36414f,#222b38);color:var(--muted);
+    box-shadow:none;cursor:default}
+  .play:disabled{cursor:default;filter:saturate(.4) brightness(.8)}
+
+  /* ---- action bar ---- */
+  .bar{display:flex;align-items:center;gap:10px;padding:14px 22px;border-top:1px solid var(--line);
+    background:rgba(10,13,20,.72);flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:8px;border:1px solid var(--line);
+    background:var(--panel);color:var(--text);cursor:pointer;font-size:13px}
+  .btn:hover{border-color:#36506f;background:var(--panel2)}
+  .btn svg{width:16px;height:16px;opacity:.85}
+  .bar .grow{flex:1}
+  .toggle{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:12.5px;cursor:pointer}
+  .sw{width:38px;height:22px;border-radius:999px;background:#2a3446;position:relative;transition:.15s;border:1px solid var(--line)}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+    background:#8893a6;transition:.15s}
+  .toggle.on .sw{background:linear-gradient(180deg,var(--blue),var(--blue-lo));border-color:var(--blue-lo)}
+  .toggle.on .sw::after{left:18px;background:#eaf5ff}
+  .toggle.on{color:var(--text)}
+
+  .verlbl{color:var(--dim);font-size:11px;align-self:center;letter-spacing:.5px}
+  .hint{color:var(--muted);font-size:12px}
+  dialog{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
+    padding:0;max-width:440px;width:92%}
+  dialog::backdrop{background:rgba(4,7,12,.6)}
+  .dlg{padding:22px 24px}
+  .dlg h3{font-family:Georgia,serif;color:var(--gold-hi);margin-bottom:10px}
+  .dlg p{color:var(--muted);margin-bottom:10px}
+  .dlg .row{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- left rail -->
+  <nav class="rail">
+    <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
+      <defs>
+        <radialGradient id="lg" cx="50%" cy="40%" r="60%">
+          <stop offset="0" stop-color="#2b3a55"/><stop offset="1" stop-color="#0d121c"/>
+        </radialGradient>
+        <linearGradient id="lgo" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#ffe7a3"/><stop offset=".55" stop-color="#e0a93a"/><stop offset="1" stop-color="#8a5a12"/>
+        </linearGradient>
+      </defs>
+      <circle cx="128" cy="128" r="118" fill="url(#lg)" stroke="url(#lgo)" stroke-width="10"/>
+      <path d="M128 52 C150 92 176 104 176 146 C176 176 154 198 128 198 C102 198 80 176 80 146 C80 120 96 104 104 86 C110 108 118 116 128 120 C126 98 120 76 128 52 Z" fill="url(#lgo)"/>
+      <path d="M128 132 C140 150 148 158 148 172 C148 184 139 192 128 192 C117 192 108 184 108 172 C108 160 118 152 128 132 Z" fill="#fff4cf" opacity=".85"/>
+    </svg>
+    <div class="tiles">
+      <div class="tile active" title="WoW Forever">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l2.2 4.6L19 8.3l-3.5 3.4.8 4.9L12 14.9 7.7 16.6l.8-4.9L5 8.3l4.8-.7z"/></svg>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="gear" id="gear" title="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+    </div>
+  </nav>
+
+  <!-- main -->
+  <section class="main">
+    <header class="topbar">
+      <div class="brand">WoW Forever <span>Launcher</span></div>
+      <span class="verlbl" id="ver"></span>
+      <div class="grow"></div>
+      <div class="pill"><span class="dot" id="bnetDot"></span><span id="bnetTxt">Battle.net offline</span></div>
+      <button class="signin" id="signinBtn">Sign in</button>
+    </header>
+
+    <div class="hero">
+      <div class="emblem">
+        <svg viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <radialGradient id="eg" cx="50%" cy="45%" r="62%">
+              <stop offset="0" stop-color="#36507a"/><stop offset="1" stop-color="#0b1018"/>
+            </radialGradient>
+            <linearGradient id="ego" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#ffe7a3"/><stop offset=".5" stop-color="#e0a93a"/><stop offset="1" stop-color="#7c4f14"/>
+            </linearGradient>
+          </defs>
+          <circle cx="256" cy="256" r="236" fill="url(#eg)" stroke="url(#ego)" stroke-width="6" opacity=".9"/>
+          <circle cx="256" cy="256" r="236" fill="none" stroke="url(#ego)" stroke-width="2" opacity=".5"/>
+          <path d="M256 92 c38 70 86 92 86 170 c0 52-38 94-86 94 c-48 0-86-42-86-94 c0-44 28-74 42-106 c10 36 24 50 44 58 c-4-40-16-82 0-116 Z" fill="url(#ego)" opacity=".92"/>
+          <g stroke="url(#ego)" stroke-width="3" opacity=".55" fill="none">
+            <path d="M60 256 h70 M382 256 h70 M256 60 v40 M256 412 v40"/>
+          </g>
+        </svg>
+      </div>
+      <div class="fade"></div>
+      <div class="inner">
+        <div class="title">
+          <h1>World of<br><b>Warcraft: Forever</b></h1>
+          <p>Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
+        </div>
+        <div class="cta">
+          <div class="status-txt" id="statusTxt">Checking…</div>
+          <button class="play busy" id="playBtn" disabled>…</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="bar">
+      <button class="btn" id="bnetBtn" title="Open the Battle.net window">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Battle.net</button>
+      <button class="btn" id="addonsBtn" title="Open the AddOns folder">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>AddOns</button>
+      <button class="btn" id="stopBtn" title="Close Battle.net and the game">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+      <div class="grow"></div>
+      <label class="toggle on" id="gpuTog" title="Use the dedicated GPU"><span class="sw"></span>Dedicated GPU</label>
+      <label class="toggle on" id="optTog" title="Gaming optimizations"><span class="sw"></span>Optimized</label>
+    </footer>
+  </section>
+</div>
+
+<dialog id="signDlg">
+  <div class="dlg">
+    <h3>Sign in through Battle.net</h3>
+    <p>For your account's safety, your Blizzard password is entered in the real Battle.net window, never here.</p>
+    <p>Battle.net will open now. Sign in once and tick <b>Remember me</b> — after that, Play starts the game without asking again.</p>
+    <div class="row">
+      <button class="btn" id="signCancel">Cancel</button>
+      <button class="signin" id="signGo">Open Battle.net</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const T = new URLSearchParams(location.search).get("t") || "";
+const $ = (id) => document.getElementById(id);
+let st = {};
+let busy = false;
+
+async function api(path, method = "POST") {
+  try {
+    const r = await fetch("/api/" + path + "?t=" + encodeURIComponent(T), { method });
+    return r.ok ? r.json().catch(() => ({})) : null;
+  } catch (e) { return null; }
+}
+
+function setToggle(el, on) { el.classList.toggle("on", !!on); }
+
+function render() {
+  const online = !!st.bnet;
+  $("bnetDot").classList.toggle("on", online);
+  $("bnetTxt").textContent = online ? "Battle.net running" : "Battle.net offline";
+  $("ver").textContent = st.version ? "v" + st.version : "";
+  setToggle($("gpuTog"), st.gpu_mode !== "off");
+  setToggle($("optTog"), st.optimize !== "off");
+
+  const btn = $("playBtn"), txt = $("statusTxt");
+  btn.className = "play"; btn.disabled = false;
+  if (st.installed === false) {
+    btn.classList.add("install"); btn.textContent = "Install";
+    txt.textContent = "First run — set up Battle.net and the game.";
+  } else if (st.game) {
+    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
+    txt.textContent = "WoW Forever is running.";
+  } else if (busy) {
+    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Starting…";
+    txt.textContent = "Launching through Battle.net…";
+  } else if (st.game_installed) {
+    btn.textContent = "Play";
+    txt.textContent = "Ready to play.";
+  } else {
+    btn.classList.add("install"); btn.textContent = "Get the game";
+    txt.textContent = "Install WoW Forever in Battle.net first.";
+  }
+}
+
+async function refresh() {
+  const s = await api("status", "GET");
+  if (s) { st = s; if (st.game) busy = false; render(); }
+}
+
+$("playBtn").onclick = async () => {
+  if ($("playBtn").disabled) return;
+  if (st.installed === false) { api("install"); busy = true; render(); return; }
+  if (!st.game_installed) { openSign(); return; }
+  busy = true; render(); await api("play"); setTimeout(refresh, 1500);
+};
+$("signinBtn").onclick = () => openSign();
+$("bnetBtn").onclick = () => api("signin");
+$("addonsBtn").onclick = () => api("addons");
+$("stopBtn").onclick = async () => { busy = false; await api("stop"); setTimeout(refresh, 800); };
+$("gpuTog").onclick = async () => { const on = !$("gpuTog").classList.contains("on"); setToggle($("gpuTog"), on); await api("gpu?mode=" + (on ? "on" : "off")); };
+$("optTog").onclick = async () => { const on = !$("optTog").classList.contains("on"); setToggle($("optTog"), on); await api("optimize?mode=" + (on ? "on" : "off")); };
+
+const dlg = $("signDlg");
+function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
+$("signCancel").onclick = () => dlg.close();
+$("signGo").onclick = () => { dlg.close(); api("signin"); };
+$("gear").onclick = () => $("optTog").scrollIntoView();
+
+// Close the local server when the window closes.
+window.addEventListener("pagehide", () => {
+  try { navigator.sendBeacon("/api/quit?t=" + encodeURIComponent(T)); } catch (e) {}
+});
+
+refresh();
+setInterval(refresh, 2500);
+</script>
+</body>
+</html>
+__WOWUI_HTML__
+}
+
+do_status() {   # tiny JSON used by the launcher window
+    load_conf
+    local installed=false bnet=false gi=false game=false name
+    ready && installed=true
+    bnet_running && bnet=true
+    [[ -n "$(find_game_dir)" ]] && gi=true
+    game_running && game=true
+    detect_gpu
+    name="$(printf '%s' "$GPU_NAME" | tr -d '\\"')"
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","version":"%s"}\n' \
+        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$VERSION"
+}
+
+open_window() {   # open $1 as an app window, best browser first, else a normal tab
+    local url="$1" b
+    for b in chromium chromium-browser brave-browser google-chrome google-chrome-stable \
+             microsoft-edge microsoft-edge-stable vivaldi-stable; do
+        if has "$b"; then "$b" --app="$url" --class=wowforever-launcher >>"$LOG" 2>&1 & return 0; fi
+    done
+    if has flatpak; then
+        for b in com.google.Chrome org.chromium.Chromium com.brave.Browser com.microsoft.Edge; do
+            if flatpak info "$b" >/dev/null 2>&1; then
+                flatpak run "$b" --app="$url" >>"$LOG" 2>&1 & return 0
+            fi
+        done
+    fi
+    if has firefox; then firefox --new-window "$url" >>"$LOG" 2>&1 & return 0; fi
+    xdg-open "$url" >/dev/null 2>&1 &
+}
+
+do_ui() {   # start the local server and open the launcher window
+    has python3 || fail "python3 is required for the launcher window."
+    install_self
+    write_ui
+    rotate_log
+    local urlf; new_tmp; urlf="$NEW_TMP/url"
+    # Detach the server into its own session so it outlives this command and
+    # keeps serving the window; it exits itself when the window is closed.
+    setsid env WOWFOREVER_BIN="$BIN" python3 "$UI_DIR/wowforever-ui.py" \
+        >"$urlf" 2>>"$LOG" </dev/null &
+    disown 2>/dev/null || true
+    local url="" i
+    for ((i = 0; i < 60; i++)); do
+        url="$(head -n1 "$urlf" 2>/dev/null)"
+        [[ "$url" == http* ]] && break
+        sleep 0.1
+    done
+    [[ "$url" == http* ]] || fail "Could not start the launcher window. See the log."
+    log "ui: $url"
+    open_window "$url"
+}
+
+case "${1:-ui}" in
+    ui)        do_ui ;;
     menu)      do_menu ;;
+    status)    do_status ;;
     play)      do_play ;;
     bnet)      do_bnet ;;
     addons)    do_addons ;;

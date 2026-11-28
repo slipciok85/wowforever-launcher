@@ -17,8 +17,11 @@
 
 ---
 
+![WoW Forever Launcher window](assets/screenshot.png)
+
 ## Features
 
+- **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens in an app window via Chromium/Chrome/Brave/Edge, or your default browser otherwise.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
@@ -62,7 +65,8 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 
 | Command | What it does |
 | --- | --- |
-| `wowforever` | Launcher menu (runs the installation on first start) |
+| `wowforever` | Open the launcher window (runs the installation on first start) |
+| `wowforever menu` | Simple KDE/terminal menu instead of the window |
 | `wowforever play` | Start WoW Forever right away |
 | `wowforever bnet` | Open Battle.net (sign-in, updates, settings) |
 | `wowforever addons` | Open the `Interface/AddOns` folder |
