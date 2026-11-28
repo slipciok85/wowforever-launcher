@@ -48,6 +48,7 @@
   td:first-child{font-family:ui-monospace,Menlo,monospace;color:var(--gold-hi);white-space:nowrap}
   td:last-child{color:var(--muted)}
   .note{color:var(--muted);font-size:14px}
+  .shot{display:block;width:100%;border-radius:14px;border:1px solid var(--line);box-shadow:0 20px 60px rgba(0,0,0,.5)}
   footer.wrap{border-top:1px solid var(--line);margin-top:40px;padding:28px 24px 48px;color:var(--muted);font-size:13px;text-align:center}
 </style>
 </head>
@@ -66,8 +67,18 @@
 
 <main class="wrap">
   <section>
+    <img class="shot" src="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/assets/screenshot.png" alt="WoW Forever Launcher window">
+  </section>
+
+  <section>
     <h2>Features</h2>
     <div class="grid">
+      <div class="card"><h3>Launcher window</h3>
+        <p>A dark, Battle.net-style window with a big Play button, live status and quick toggles. Your own game logo can be shown in it.</p></div>
+      <div class="card"><h3>Dedicated GPU, always</h3>
+        <p>On laptops and dual-GPU PCs the game runs on the dedicated graphics card automatically.</p></div>
+      <div class="card"><h3>Gaming optimizations</h3>
+        <p>NTSYNC, GameMode, a persistent shader cache, DLSS/Reflex on NVIDIA and the performance power profile while you play.</p></div>
       <div class="card"><h3>Installs everything</h3>
         <p>Downloads umu-launcher and GE-Proton, creates its own prefix and installs the official Battle.net app.</p></div>
       <div class="card"><h3>One click to play</h3>
@@ -80,12 +91,16 @@
         <p>Open Interface/AddOns with one click to drop in your favourite addons.</p></div>
       <div class="card"><h3>No root needed</h3>
         <p>Everything lives in your home folder. Nothing is layered onto the system, so it is perfect for immutable Bazzite.</p></div>
+      <div class="card"><h3>Updates itself</h3>
+        <p>One command fetches the newest launcher from GitHub. Battle.net keeps the game itself up to date.</p></div>
+      <div class="card"><h3>Safe local window</h3>
+        <p>The window runs only on your computer, is protected by a one-time key and can only run the launcher's own commands.</p></div>
     </div>
   </section>
 
   <section id="install">
     <h2>Installation</h2>
-    <p>Open Konsole (or any terminal) and run:</p>
+    <p>Open Terminal and run:</p>
     <div class="code"><button class="copy">Copy</button><pre id="cmd">curl -fsSL https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh -o /tmp/wowforever-launcher.sh
 bash /tmp/wowforever-launcher.sh</pre></div>
     <ol class="steps">
@@ -100,11 +115,16 @@ bash /tmp/wowforever-launcher.sh</pre></div>
   <section>
     <h2>Commands</h2>
     <table>
-      <tr><td>wowforever</td><td>Launcher menu</td></tr>
+      <tr><td>wowforever</td><td>Open the launcher window</td></tr>
       <tr><td>wowforever play</td><td>Start WoW Forever right away</td></tr>
       <tr><td>wowforever bnet</td><td>Open Battle.net (sign-in, updates)</td></tr>
       <tr><td>wowforever addons</td><td>Open the AddOns folder</td></tr>
       <tr><td>wowforever stop</td><td>Close Battle.net and the game</td></tr>
+      <tr><td>wowforever update</td><td>Update the launcher from GitHub</td></tr>
+      <tr><td>wowforever gpu on|off</td><td>Use the dedicated GPU (on by default)</td></tr>
+      <tr><td>wowforever optimize on|off</td><td>Gaming optimizations (on by default)</td></tr>
+      <tr><td>wowforever logo &lt;image&gt;</td><td>Show your own game logo in the window</td></tr>
+      <tr><td>wowforever menu</td><td>Simple menu instead of the window</td></tr>
       <tr><td>wowforever uninstall</td><td>Remove the launcher, prefix and game</td></tr>
     </table>
   </section>
