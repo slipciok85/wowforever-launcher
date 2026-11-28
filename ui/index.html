@@ -78,6 +78,24 @@
   .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
   .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch}
 
+  /* installation progress */
+  .prog{width:min(560px,52vw);background:rgba(20,27,40,.82);border:1px solid var(--line);border-radius:12px;
+    padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  .prog-head{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--text)}
+  .prog-head #progTxt{flex:1;min-width:0}
+  .prog-time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12.5px}
+  .prog-pct{color:var(--gold-hi);font-weight:700;font-variant-numeric:tabular-nums;font-size:12.5px}
+  .spin{width:16px;height:16px;border-radius:50%;flex:none;border:2px solid rgba(224,169,58,.25);
+    border-top-color:var(--gold);animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .bar-track{position:relative;height:6px;border-radius:999px;background:#0b1019;margin-top:11px;overflow:hidden;
+    border:1px solid #1f2838}
+  .bar-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
+    background:linear-gradient(90deg,var(--gold),var(--gold-hi));transition:width .8s ease}
+  .bar-track.indet .bar-fill{width:32%;animation:indet 1.6s ease-in-out infinite;transition:none}
+  @keyframes indet{0%{left:-32%}100%{left:100%}}
+  .prog-hint{color:var(--muted);font-size:12px;margin-top:9px}
+
   .play{--c:var(--blue);min-width:190px;padding:0 30px;height:58px;border:0;border-radius:10px;cursor:pointer;
     font-size:19px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#04121f;
     background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
@@ -298,7 +316,13 @@
       <div class="fade"></div>
       <div class="inner">
         <div class="title">
-          <p>Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
+          <p id="tagline">Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
+          <div class="prog" id="prog" hidden>
+            <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span>
+              <span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
+            <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
+            <div class="prog-hint">The first setup can take several minutes. You can keep using your computer — this window updates by itself.</div>
+          </div>
         </div>
         <div class="cta">
           <div class="status-txt" id="statusTxt">Checking…</div>
@@ -339,6 +363,8 @@ const T = new URLSearchParams(location.search).get("t") || "";
 const $ = (id) => document.getElementById(id);
 let st = {};
 let busy = false;
+let installAsked = 0;    // time the user asked for an installation (until the installer reports in)
+let clockSkew = 0;       // server clock minus browser clock
 
 // Show the game logo the user dropped in; fall back to the styled name.
 const logoImg = $("gameLogo");
@@ -363,6 +389,20 @@ function render() {
 
   const btn = $("playBtn"), txt = $("statusTxt");
   btn.className = "play"; btn.disabled = false;
+  const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
+  const showProg = !!st.installing || waitingForInstaller;
+  $("prog").hidden = !showProg; $("tagline").hidden = showProg;
+  if (showProg) {
+    $("progTxt").textContent = st.installing ? (st.progress || "Installing…") : "Starting the installation…";
+    const pct = st.installing ? st.progress_pct : -1;
+    const bar = $("progBar");
+    if (pct >= 0) { bar.classList.remove("indet"); $("progFill").style.width = Math.min(pct, 100) + "%"; $("progPct").textContent = pct + "%"; }
+    else { bar.classList.add("indet"); $("progFill").style.width = ""; $("progPct").textContent = ""; }
+    tick();
+    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
+    txt.textContent = "Please wait…";
+    return;
+  }
   if (st.installed === false) {
     btn.classList.add("install"); btn.textContent = "Install";
     txt.textContent = "First run — set up Battle.net and the game.";
@@ -381,19 +421,36 @@ function render() {
   }
 }
 
+function tick() {   // elapsed time of the current step
+  if ($("prog").hidden) return;
+  const since = st.installing ? st.progress_since * 1000 : installAsked;
+  const secs = Math.max(0, Math.floor((Date.now() + (st.installing ? clockSkew : 0) - since) / 1000));
+  $("progTime").textContent = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+}
+
 async function refresh() {
   const s = await api("status", "GET");
-  if (s) { st = s; if (st.game) busy = false; render(); }
+  if (s) {
+    st = s;
+    if (st.now) clockSkew = st.now * 1000 - Date.now();
+    if (st.game) busy = false;
+    if (st.installing) installAsked = 0;
+    if (st.installed && !st.installing) busy = false;
+    render();
+  }
+  setTimeout(refresh, (st.installing || installAsked) ? 1000 : 2500);   // faster while installing
 }
+
+function askInstall() { installAsked = Date.now(); render(); }
 
 $("playBtn").onclick = async () => {
   if ($("playBtn").disabled) return;
-  if (st.installed === false) { api("install"); busy = true; render(); return; }
+  if (st.installed === false) { askInstall(); api("install"); return; }
   if (!st.game_installed) { openSign(); return; }
   busy = true; render(); await api("play"); setTimeout(refresh, 1500);
 };
 $("signinBtn").onclick = () => openSign();
-$("bnetBtn").onclick = () => api("signin");
+$("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("signin"); };
 $("addonsBtn").onclick = () => api("addons");
 $("stopBtn").onclick = async () => { busy = false; await api("stop"); setTimeout(refresh, 800); };
 $("gpuTog").onclick = async () => { const on = !$("gpuTog").classList.contains("on"); setToggle($("gpuTog"), on); await api("gpu?mode=" + (on ? "on" : "off")); };
@@ -402,7 +459,7 @@ $("optTog").onclick = async () => { const on = !$("optTog").classList.contains("
 const dlg = $("signDlg");
 function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
 $("signCancel").onclick = () => dlg.close();
-$("signGo").onclick = () => { dlg.close(); api("signin"); };
+$("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
 $("gear").onclick = () => $("optTog").scrollIntoView();
 
 // Close the local server when the window closes.
@@ -411,7 +468,7 @@ window.addEventListener("pagehide", () => {
 });
 
 refresh();
-setInterval(refresh, 2500);
+setInterval(tick, 1000);
 </script>
 </body>
 </html>

@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.7"
+VERSION="1.4.8"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -86,7 +86,19 @@ info() {
     esac
 }
 
+PROGRESS="$BASE/progress"
+progress() {   # progress "what is happening" [percent] – shown in the launcher window
+    mkdir -p "$BASE"
+    local since="" pct="${2:-}" text="${1//$'\t'/ }"
+    # keep the start time while the same step continues (for the elapsed-time counter)
+    [[ -f "$PROGRESS" ]] && IFS=$'\t' read -r since _ _ <"$PROGRESS"
+    [[ -f "$PROGRESS" && "$(cut -f3 "$PROGRESS")" == "$text" ]] || since="$(date +%s)"
+    printf '%s\t%s\t%s\n' "$since" "$pct" "$text" >"$PROGRESS.tmp" && mv -f "$PROGRESS.tmp" "$PROGRESS"
+}
+progress_clear() { rm -f "$PROGRESS" "$PROGRESS.tmp"; }
+
 fail() {
+    progress_clear
     echo "ERROR: $1" >&2
     log "ERROR: $1"
     local msg="$1"$'\n\n'"Details in the log: $LOG"
@@ -177,6 +189,24 @@ download() {   # download URL FILE  (progress bar only in a terminal, errors to 
     fi
 }
 
+download_progress() {   # download_progress URL FILE "label" – like download, plus a % in the window
+    local url="$1" out="$2" label="$3" total size pid rc
+    total="$(curl -sIL --connect-timeout 15 "$url" 2>/dev/null | tr -d '\r' \
+             | awk 'tolower($1)=="content-length:"{n=$2} END{print n+0}')"
+    progress "$label" 0
+    download "$url" "$out" &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 1
+        if (( total > 0 )); then
+            size="$(stat -c %s "$out" 2>/dev/null || echo 0)"
+            progress "$label" $(( size * 100 / total ))
+        fi
+    done
+    wait "$pid"; rc=$?
+    return "$rc"
+}
+
 new_tmp() {   # new_tmp [parent dir] -> $NEW_TMP (removed on exit)
     if [[ -n "${1:-}" ]]; then mkdir -p "$1"; NEW_TMP="$(mktemp -d -p "$1")"; else NEW_TMP="$(mktemp -d)"; fi
     TMP_DIRS+=("$NEW_TMP")
@@ -188,6 +218,7 @@ find_umu() {
     if [[ -x "$TOOLS/umu/umu-run" ]]; then UMU="$TOOLS/umu/umu-run"; return 0; fi
 
     say "Downloading umu-launcher (runs Windows games through Proton)…"
+    progress "Downloading umu-launcher…"
     local repo=Open-Wine-Components/umu-launcher url tag tmp found
     url="$(gh_assets "$repo" | pick '.*zipapp\.tar')"
     if [[ -z "$url" ]] && tag="$(gh_latest_tag "$repo")"; then
@@ -268,6 +299,7 @@ find_proton() {
 
     # 2) No Proton at all: download the newest GE-Proton (API first, then the redirect)
     say "Downloading GE-Proton (about 500 MB)…"
+    progress "Looking for the newest GE-Proton…"
     local repo=GloriousEggroll/proton-ge-custom assets url="" sum_url="" tag name tmp
     assets="$(gh_assets "$repo")"
     url="$(pick 'GE-Proton[0-9-]+\.tar\.gz' <<<"$assets")"
@@ -282,10 +314,11 @@ find_proton() {
         log "proton: $url"
         new_tmp "$CACHE"; tmp="$NEW_TMP"
         local rc=0
-        download "$url" "$tmp/$name.tar.gz" || rc=$?
+        download_progress "$url" "$tmp/$name.tar.gz" "Downloading $name (about 500 MB)…" || rc=$?
         if (( rc == 0 )); then
             if [[ -n "$sum_url" ]] && has sha512sum; then
                 say "Verifying the download…"
+                progress "Verifying the download…"
                 local expected actual
                 expected="$(curl -fsSL --retry 2 "$sum_url" 2>>"$LOG" | awk '{print $1; exit}')"
                 actual="$(sha512sum "$tmp/$name.tar.gz" | awk '{print $1}')"
@@ -294,6 +327,7 @@ find_proton() {
                 fi
             fi
             say "Extracting ${name}…"
+            progress "Unpacking $name…"
             mkdir -p "$TOOLS"
             tar -xzf "$tmp/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
             rm -f "$tmp/$name.tar.gz"
@@ -765,6 +799,7 @@ do_install() {
     local t; for t in curl tar python3 find pgrep; do has "$t" || fail "Missing program: $t"; done
 
     say "$APP $VERSION – installation"
+    progress "Preparing the installation…"
     mkdir -p "$BASE" "$TOOLS" "$CACHE"
     rotate_log
     load_conf
@@ -800,12 +835,12 @@ Choose No to install a separate, fresh Battle.net."; then
         say "Battle.net is already installed in the prefix."
     else
         say "Downloading the Battle.net installer…"
-        download "$BNET_SETUP_URL" "$CACHE/Battle.net-Setup.exe" \
+        download_progress "$BNET_SETUP_URL" "$CACHE/Battle.net-Setup.exe" "Downloading the Battle.net installer…" \
             || fail "Downloading the Battle.net installer failed."
 
         info "The Battle.net installer will open in a moment.
 
-The first start can take a few minutes (Proton prepares the prefix and downloads the Steam Runtime).
+The first start can take a few minutes (Proton prepares the prefix and downloads the Steam Runtime). The launcher window shows what is happening.
 
 After the installation:
 1. Sign in and tick \"Remember me\".
@@ -815,11 +850,16 @@ After the installation:
 From then on, start the game with the \"WoW Forever\" shortcut – no password needed."
 
         say "Starting the Battle.net installer (this can take a while)…"
+        progress "Preparing Proton and the Steam Runtime…"
         run_win "$CACHE/Battle.net-Setup.exe" --lang=enUS --installpath="$BNET_WIN_DIR" &
         local setup_pid=$! waited=0
         # Battle.net starts on its own after the setup and keeps running, so do not
         # wait for the setup process to exit – only until Battle.net.exe exists.
         while [[ ! -f "$BNET_EXE" ]] && kill -0 "$setup_pid" 2>/dev/null && (( waited < INSTALL_TIMEOUT )); do
+            # Windows programs show Windows paths (C:\…) – that means the installer is up.
+            if pgrep -u "$UID" -f '[A-Za-z]:\\.*[Bb]attle' >/dev/null 2>&1; then
+                progress "The Battle.net installer is open – follow its steps in its window."
+            fi
             sleep 3; (( waited += 3 ))
         done
         disown "$setup_pid" 2>/dev/null || true
@@ -828,6 +868,7 @@ From then on, start the game with the \"WoW Forever\" shortcut – no password n
     if [[ -f "$BNET_EXE" ]]; then
         rm -f "$CACHE/Battle.net-Setup.exe"
         log "install: done"
+        progress_clear
         exec 9>&-   # release the install lock
         info "All done! 🎉
 
@@ -1180,6 +1221,24 @@ __WOWUI_PY__
   .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
   .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch}
 
+  /* installation progress */
+  .prog{width:min(560px,52vw);background:rgba(20,27,40,.82);border:1px solid var(--line);border-radius:12px;
+    padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  .prog-head{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--text)}
+  .prog-head #progTxt{flex:1;min-width:0}
+  .prog-time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12.5px}
+  .prog-pct{color:var(--gold-hi);font-weight:700;font-variant-numeric:tabular-nums;font-size:12.5px}
+  .spin{width:16px;height:16px;border-radius:50%;flex:none;border:2px solid rgba(224,169,58,.25);
+    border-top-color:var(--gold);animation:spin .9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .bar-track{position:relative;height:6px;border-radius:999px;background:#0b1019;margin-top:11px;overflow:hidden;
+    border:1px solid #1f2838}
+  .bar-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
+    background:linear-gradient(90deg,var(--gold),var(--gold-hi));transition:width .8s ease}
+  .bar-track.indet .bar-fill{width:32%;animation:indet 1.6s ease-in-out infinite;transition:none}
+  @keyframes indet{0%{left:-32%}100%{left:100%}}
+  .prog-hint{color:var(--muted);font-size:12px;margin-top:9px}
+
   .play{--c:var(--blue);min-width:190px;padding:0 30px;height:58px;border:0;border-radius:10px;cursor:pointer;
     font-size:19px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#04121f;
     background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
@@ -1400,7 +1459,13 @@ __WOWUI_PY__
       <div class="fade"></div>
       <div class="inner">
         <div class="title">
-          <p>Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
+          <p id="tagline">Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
+          <div class="prog" id="prog" hidden>
+            <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span>
+              <span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
+            <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
+            <div class="prog-hint">The first setup can take several minutes. You can keep using your computer — this window updates by itself.</div>
+          </div>
         </div>
         <div class="cta">
           <div class="status-txt" id="statusTxt">Checking…</div>
@@ -1441,6 +1506,8 @@ const T = new URLSearchParams(location.search).get("t") || "";
 const $ = (id) => document.getElementById(id);
 let st = {};
 let busy = false;
+let installAsked = 0;    // time the user asked for an installation (until the installer reports in)
+let clockSkew = 0;       // server clock minus browser clock
 
 // Show the game logo the user dropped in; fall back to the styled name.
 const logoImg = $("gameLogo");
@@ -1465,6 +1532,20 @@ function render() {
 
   const btn = $("playBtn"), txt = $("statusTxt");
   btn.className = "play"; btn.disabled = false;
+  const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
+  const showProg = !!st.installing || waitingForInstaller;
+  $("prog").hidden = !showProg; $("tagline").hidden = showProg;
+  if (showProg) {
+    $("progTxt").textContent = st.installing ? (st.progress || "Installing…") : "Starting the installation…";
+    const pct = st.installing ? st.progress_pct : -1;
+    const bar = $("progBar");
+    if (pct >= 0) { bar.classList.remove("indet"); $("progFill").style.width = Math.min(pct, 100) + "%"; $("progPct").textContent = pct + "%"; }
+    else { bar.classList.add("indet"); $("progFill").style.width = ""; $("progPct").textContent = ""; }
+    tick();
+    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
+    txt.textContent = "Please wait…";
+    return;
+  }
   if (st.installed === false) {
     btn.classList.add("install"); btn.textContent = "Install";
     txt.textContent = "First run — set up Battle.net and the game.";
@@ -1483,19 +1564,36 @@ function render() {
   }
 }
 
+function tick() {   // elapsed time of the current step
+  if ($("prog").hidden) return;
+  const since = st.installing ? st.progress_since * 1000 : installAsked;
+  const secs = Math.max(0, Math.floor((Date.now() + (st.installing ? clockSkew : 0) - since) / 1000));
+  $("progTime").textContent = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
+}
+
 async function refresh() {
   const s = await api("status", "GET");
-  if (s) { st = s; if (st.game) busy = false; render(); }
+  if (s) {
+    st = s;
+    if (st.now) clockSkew = st.now * 1000 - Date.now();
+    if (st.game) busy = false;
+    if (st.installing) installAsked = 0;
+    if (st.installed && !st.installing) busy = false;
+    render();
+  }
+  setTimeout(refresh, (st.installing || installAsked) ? 1000 : 2500);   // faster while installing
 }
+
+function askInstall() { installAsked = Date.now(); render(); }
 
 $("playBtn").onclick = async () => {
   if ($("playBtn").disabled) return;
-  if (st.installed === false) { api("install"); busy = true; render(); return; }
+  if (st.installed === false) { askInstall(); api("install"); return; }
   if (!st.game_installed) { openSign(); return; }
   busy = true; render(); await api("play"); setTimeout(refresh, 1500);
 };
 $("signinBtn").onclick = () => openSign();
-$("bnetBtn").onclick = () => api("signin");
+$("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("signin"); };
 $("addonsBtn").onclick = () => api("addons");
 $("stopBtn").onclick = async () => { busy = false; await api("stop"); setTimeout(refresh, 800); };
 $("gpuTog").onclick = async () => { const on = !$("gpuTog").classList.contains("on"); setToggle($("gpuTog"), on); await api("gpu?mode=" + (on ? "on" : "off")); };
@@ -1504,7 +1602,7 @@ $("optTog").onclick = async () => { const on = !$("optTog").classList.contains("
 const dlg = $("signDlg");
 function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
 $("signCancel").onclick = () => dlg.close();
-$("signGo").onclick = () => { dlg.close(); api("signin"); };
+$("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
 $("gear").onclick = () => $("optTog").scrollIntoView();
 
 // Close the local server when the window closes.
@@ -1513,7 +1611,7 @@ window.addEventListener("pagehide", () => {
 });
 
 refresh();
-setInterval(refresh, 2500);
+setInterval(tick, 1000);
 </script>
 </body>
 </html>
@@ -1530,8 +1628,22 @@ do_status() {   # tiny JSON used by the launcher window
     # Cheap on purpose: the window polls this every few seconds, so no GPU
     # tools are run here (they only run when the game is launched).
     name=""
-    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","version":"%s"}\n' \
-        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$VERSION"
+    # Installation in progress? Only while the installer really holds its lock.
+    local installing=false psince=0 ppct=-1 ptext=""
+    if [[ -f "$PROGRESS" ]]; then
+        if has flock && ! flock -n "$BASE/install.lock" true 2>/dev/null; then
+            installing=true
+            IFS=$'\t' read -r psince ppct ptext <"$PROGRESS"
+            [[ "$psince" =~ ^[0-9]+$ ]] || psince=0
+            [[ "$ppct" =~ ^[0-9]+$ ]] || ppct=-1
+            ptext="$(printf '%s' "$ptext" | tr -d '\\"')"
+        else
+            progress_clear   # left over from an interrupted installation
+        fi
+    fi
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
+        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$VERSION" \
+        "$installing" "$ptext" "$ppct" "$psince" "$(date +%s)"
 }
 
 BROWSER_CMD=()
