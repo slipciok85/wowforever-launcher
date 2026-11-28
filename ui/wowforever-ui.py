@@ -89,6 +89,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except OSError:
                 return self._send(500, "ui missing")
+        if u.path == "/game-logo":
+            # A logo the user placed themselves ("wowforever logo <file>").
+            for ext, ctype in (("png", "image/png"), ("jpg", "image/jpeg"),
+                               ("jpeg", "image/jpeg"), ("webp", "image/webp"),
+                               ("svg", "image/svg+xml")):
+                p = os.path.join(HERE, "game-logo." + ext)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), ctype)
+            return self._send(404, "no logo")
         if u.path == "/api/status":
             if not self._auth(q):
                 return self._send(403, "forbidden")

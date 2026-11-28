@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.3.0"
+VERSION="1.4.0"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -701,6 +701,7 @@ $APP $VERSION
 
   wowforever              Battle.net-style launcher window (installs on first run)
   wowforever menu         Simple text/KDE menu instead of the window
+  wowforever logo <img>   Set your own game logo for the window (png/jpg/webp/svg)
   wowforever play         Start WoW Forever right away
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
@@ -812,6 +813,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except OSError:
                 return self._send(500, "ui missing")
+        if u.path == "/game-logo":
+            # A logo the user placed themselves ("wowforever logo <file>").
+            for ext, ctype in (("png", "image/png"), ("jpg", "image/jpeg"),
+                               ("jpeg", "image/jpeg"), ("webp", "image/webp"),
+                               ("svg", "image/svg+xml")):
+                p = os.path.join(HERE, "game-logo." + ext)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), ctype)
+            return self._send(404, "no logo")
         if u.path == "/api/status":
             if not self._auth(q):
                 return self._send(403, "forbidden")
@@ -911,8 +922,15 @@ __WOWUI_PY__
 
   /* ---- hero ---- */
   .hero{flex:1;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
-  .emblem{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;opacity:.5}
-  .emblem svg{width:min(52vh,520px);height:auto;filter:drop-shadow(0 14px 40px rgba(0,0,0,.6))}
+  .art{position:absolute;inset:0;display:grid;place-items:center;padding:4% 6% 150px;pointer-events:none}
+  #gameLogo{max-width:min(78%,760px);max-height:62%;object-fit:contain;
+    filter:drop-shadow(0 16px 44px rgba(0,0,0,.6))}
+  .logo-text{text-align:center;font-family:Georgia,"Times New Roman",serif;line-height:1}
+  .logo-text span{display:block;font-size:clamp(22px,3.4vw,34px);color:var(--muted);letter-spacing:4px;
+    text-transform:uppercase;margin-bottom:6px}
+  .logo-text b{display:block;font-weight:400;font-size:clamp(40px,7vw,76px);letter-spacing:1px;
+    background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
   .hero .fade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 35%,rgba(8,11,17,.82) 78%,var(--bg) 100%)}
   .hero .inner{position:relative;padding:28px;display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap}
   .title h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(26px,4.4vw,46px);line-height:1.05;
@@ -1002,28 +1020,15 @@ __WOWUI_PY__
     </header>
 
     <div class="hero">
-      <div class="emblem">
-        <svg viewBox="0 0 512 512" aria-hidden="true">
-          <defs>
-            <radialGradient id="eg" cx="50%" cy="45%" r="62%">
-              <stop offset="0" stop-color="#36507a"/><stop offset="1" stop-color="#0b1018"/>
-            </radialGradient>
-            <linearGradient id="ego" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#ffe7a3"/><stop offset=".5" stop-color="#e0a93a"/><stop offset="1" stop-color="#7c4f14"/>
-            </linearGradient>
-          </defs>
-          <circle cx="256" cy="256" r="236" fill="url(#eg)" stroke="url(#ego)" stroke-width="6" opacity=".9"/>
-          <circle cx="256" cy="256" r="236" fill="none" stroke="url(#ego)" stroke-width="2" opacity=".5"/>
-          <path d="M256 92 c38 70 86 92 86 170 c0 52-38 94-86 94 c-48 0-86-42-86-94 c0-44 28-74 42-106 c10 36 24 50 44 58 c-4-40-16-82 0-116 Z" fill="url(#ego)" opacity=".92"/>
-          <g stroke="url(#ego)" stroke-width="3" opacity=".55" fill="none">
-            <path d="M60 256 h70 M382 256 h70 M256 60 v40 M256 412 v40"/>
-          </g>
-        </svg>
+      <div class="art">
+        <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
+        <div class="logo-text" id="logoText" hidden>
+          <span>World of</span><b>Warcraft: Forever</b>
+        </div>
       </div>
       <div class="fade"></div>
       <div class="inner">
         <div class="title">
-          <h1>World of<br><b>Warcraft: Forever</b></h1>
           <p>Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
         </div>
         <div class="cta">
@@ -1065,6 +1070,10 @@ const T = new URLSearchParams(location.search).get("t") || "";
 const $ = (id) => document.getElementById(id);
 let st = {};
 let busy = false;
+
+// Show the game logo the user dropped in; fall back to the styled name.
+const logoImg = $("gameLogo");
+logoImg.addEventListener("error", () => { logoImg.style.display = "none"; $("logoText").hidden = false; });
 
 async function api(path, method = "POST") {
   try {
@@ -1192,10 +1201,22 @@ do_ui() {   # start the local server and open the launcher window
     open_window "$url"
 }
 
+do_logo() {   # wowforever logo <image>   (your own logo shown in the window)
+    local src="${1:-}"
+    [[ -n "$src" && -f "$src" ]] || fail "Usage: wowforever logo <image file: png, jpg, webp or svg>"
+    local ext="${src##*.}"; ext="${ext,,}"
+    case "$ext" in png|jpg|jpeg|webp|svg) ;; *) fail "Use a png, jpg, webp or svg image." ;; esac
+    mkdir -p "$UI_DIR"
+    rm -f "$UI_DIR"/game-logo.*
+    cp -f "$src" "$UI_DIR/game-logo.$ext" || fail "Could not copy the image."
+    info "Logo set. Open the launcher window to see it."
+}
+
 case "${1:-ui}" in
     ui)        do_ui ;;
     menu)      do_menu ;;
     status)    do_status ;;
+    logo)      shift; do_logo "$@" ;;
     play)      do_play ;;
     bnet)      do_bnet ;;
     addons)    do_addons ;;
