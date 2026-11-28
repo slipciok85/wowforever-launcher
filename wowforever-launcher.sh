@@ -31,7 +31,7 @@ ICON="$ICON_DIR/wowforever-launcher.svg"
 BNET_WIN_DIR='C:\Program Files (x86)\Battle.net'
 BNET_EXE="$PREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
 WOW_ROOT="$PREFIX/drive_c/Program Files (x86)/World of Warcraft"
-BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=plPL&version=LIVE&gameProgram=BATTLENET_APP"
+BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
 UMU=""
 PROTON=""
@@ -55,9 +55,9 @@ info() {
 }
 
 fail() {
-    echo "BŁĄD: $1" >&2
+    echo "ERROR: $1" >&2
     log "ERROR: $1"
-    local msg="$1"$'\n\n'"Szczegóły w logu: $LOG"
+    local msg="$1"$'\n\n'"Details in the log: $LOG"
     if has_gui; then
         if   has kdialog;     then kdialog --title "$APP" --error "$msg" 2>/dev/null
         elif has zenity;      then zenity --error --title="$APP" --width=420 --text="$msg" 2>/dev/null
@@ -71,7 +71,7 @@ ask() {   # ask "question" -> 0 = yes
     if has_gui && has kdialog; then kdialog --title "$APP" --yesno "$1" 2>/dev/null; return
     elif has_gui && has zenity; then zenity --question --title="$APP" --width=420 --text="$1" 2>/dev/null; return
     fi
-    local a; read -r -p "$1 [t/N] " a; [[ "$a" =~ ^[tTyY] ]]
+    local a; read -r -p "$1 [y/N] " a; [[ "$a" =~ ^[yY] ]]
 }
 
 notify() { has notify-send && notify-send -a "$APP" -i wowforever-launcher "$APP" "$1" 2>/dev/null || true; }
@@ -106,15 +106,15 @@ find_umu() {
     if has umu-run; then UMU="$(command -v umu-run)"; return 0; fi
     if [[ -x "$TOOLS/umu/umu-run" ]]; then UMU="$TOOLS/umu/umu-run"; return 0; fi
 
-    say "Pobieram umu-launcher (uruchamia gry Windows przez Proton)…"
+    say "Downloading umu-launcher (runs Windows games through Proton)…"
     local url tmp
     url="$(gh_asset Open-Wine-Components/umu-launcher 'zipapp\.tar$')" || true
-    [[ -n "$url" ]] || fail "Nie udało się znaleźć umu-launcher na GitHubie. Sprawdź internet."
+    [[ -n "$url" ]] || fail "Could not find umu-launcher on GitHub. Check your internet connection."
     tmp="$(mktemp -d)"
-    download "$url" "$tmp/umu.tar" || fail "Pobieranie umu-launcher nie powiodło się."
-    tar -xf "$tmp/umu.tar" -C "$tmp" || fail "Rozpakowanie umu-launcher nie powiodło się."
+    download "$url" "$tmp/umu.tar" || fail "Downloading umu-launcher failed."
+    tar -xf "$tmp/umu.tar" -C "$tmp" || fail "Extracting umu-launcher failed."
     local found; found="$(find "$tmp" -type f -name umu-run | head -n1)"
-    [[ -n "$found" ]] || fail "W paczce umu-launcher brak pliku umu-run."
+    [[ -n "$found" ]] || fail "The umu-launcher archive does not contain umu-run."
     rm -rf "$TOOLS/umu"; mkdir -p "$TOOLS"
     mv "$(dirname "$found")" "$TOOLS/umu"
     chmod +x "$TOOLS/umu/umu-run"
@@ -137,20 +137,20 @@ find_proton() {
         # newest version by folder name (GE-Proton10-25 > GE-Proton9-27)
         best="$(for p in "${cands[@]}"; do printf '%s\t%s\n' "${p##*/}" "$p"; done | sort -V -k1,1 | tail -n1 | cut -f2)"
     fi
-    if [[ -n "$best" && -f "$best/proton" ]]; then PROTON="$best"; say "Używam istniejącego: ${best##*/}"; return 0; fi
+    if [[ -n "$best" && -f "$best/proton" ]]; then PROTON="$best"; say "Using existing ${best##*/}"; return 0; fi
 
-    say "Pobieram GE-Proton (ok. 500 MB)…"
+    say "Downloading GE-Proton (about 500 MB)…"
     local url name
     url="$(gh_asset GloriousEggroll/proton-ge-custom '^GE-Proton[0-9-]+\.tar\.gz$')" || true
-    [[ -n "$url" ]] || fail "Nie udało się znaleźć GE-Proton na GitHubie. Sprawdź internet."
+    [[ -n "$url" ]] || fail "Could not find GE-Proton on GitHub. Check your internet connection."
     name="${url##*/}"; name="${name%.tar.gz}"
     mkdir -p "$TOOLS" "$CACHE"
-    download "$url" "$CACHE/$name.tar.gz" || fail "Pobieranie GE-Proton nie powiodło się."
-    say "Rozpakowuję ${name}…"
-    tar -xzf "$CACHE/$name.tar.gz" -C "$TOOLS" || fail "Rozpakowanie GE-Proton nie powiodło się."
+    download "$url" "$CACHE/$name.tar.gz" || fail "Downloading GE-Proton failed."
+    say "Extracting ${name}…"
+    tar -xzf "$CACHE/$name.tar.gz" -C "$TOOLS" || fail "Extracting GE-Proton failed."
     rm -f "$CACHE/$name.tar.gz"
     PROTON="$TOOLS/$name"
-    [[ -f "$PROTON/proton" ]] || fail "GE-Proton rozpakował się niepoprawnie."
+    [[ -f "$PROTON/proton" ]] || fail "GE-Proton was not extracted correctly."
 }
 
 # ----------------------------------------------------------------------------
@@ -185,31 +185,31 @@ bnet_running() { pgrep -u "$UID" -f 'Battle\.net\.exe' >/dev/null 2>&1; }
 #  Actions
 # ----------------------------------------------------------------------------
 do_play() {
-    ready || fail "Launcher nie jest zainstalowany. Uruchom: wowforever install"
+    ready || fail "The launcher is not installed. Run: wowforever install"
     if [[ -z "$(forever_dir)" ]]; then
-        if ask "Nie widzę jeszcze zainstalowanego WoW Forever.
+        if ask "WoW Forever does not seem to be installed yet.
 
-Otworzyć Battle.net, żeby się zalogować i zainstalować grę?
-(Wersja gry: World of Warcraft → menu wersji → WoW Forever → Zainstaluj)"; then
+Open Battle.net to sign in and install the game?
+(World of Warcraft → game version → WoW Forever → Install)"; then
             do_bnet
         fi
         return
     fi
-    notify "Uruchamiam WoW Forever…"
+    notify "Starting WoW Forever…"
     log "play"
     # Battle.net reuses the saved login and starts the game straight away.
     run_win_bg "$BNET_EXE" --exec="launch $PRODUCT_CODE"
 }
 
 do_bnet() {
-    ready || fail "Launcher nie jest zainstalowany. Uruchom: wowforever install"
-    notify "Otwieram Battle.net…"
+    ready || fail "The launcher is not installed. Run: wowforever install"
+    notify "Opening Battle.net…"
     run_win_bg "$BNET_EXE"
 }
 
 do_addons() {
     local f; f="$(forever_dir)"
-    [[ -n "$f" ]] || fail "WoW Forever nie jest jeszcze zainstalowany, więc nie ma folderu z addonami."
+    [[ -n "$f" ]] || fail "WoW Forever is not installed yet, so there is no AddOns folder."
     mkdir -p "$f/Interface/AddOns"
     xdg-open "$f/Interface/AddOns" >/dev/null 2>&1 &
 }
@@ -221,7 +221,7 @@ do_stop() {
     fi
     sleep 1
     pkill -u "$UID" -f 'Battle\.net\.exe|Agent\.exe|Wow\.exe|WowClassic\.exe|WowForever\.exe' 2>/dev/null || true
-    notify "Battle.net i gra zostały zamknięte."
+    notify "Battle.net and the game have been closed."
 }
 
 do_log() { xdg-open "$LOG" >/dev/null 2>&1 & }
@@ -253,8 +253,8 @@ write_desktop() {
 [Desktop Entry]
 Type=Application
 Name=WoW Forever Launcher
-GenericName=Launcher gry
-Comment=Uruchom World of Warcraft: Forever przez Battle.net (Proton)
+GenericName=Game launcher
+Comment=Launch World of Warcraft: Forever through Battle.net (Proton)
 Exec="$BIN" menu
 Icon=wowforever-launcher
 Terminal=false
@@ -263,19 +263,19 @@ Keywords=wow;warcraft;forever;battle.net;
 Actions=play;bnet;addons;stop;
 
 [Desktop Action play]
-Name=Graj
+Name=Play
 Exec="$BIN" play
 
 [Desktop Action bnet]
-Name=Otwórz Battle.net
+Name=Open Battle.net
 Exec="$BIN" bnet
 
 [Desktop Action addons]
-Name=Folder z addonami
+Name=AddOns folder
 Exec="$BIN" addons
 
 [Desktop Action stop]
-Name=Zamknij Battle.net i grę
+Name=Close Battle.net and the game
 Exec="$BIN" stop
 EOF
     # Separate "play" entry – handy for Steam (Add a non-Steam game) and Gaming Mode.
@@ -283,7 +283,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=WoW Forever
-Comment=Uruchom od razu World of Warcraft: Forever
+Comment=Start World of Warcraft: Forever right away
 Exec="$BIN" play
 Icon=wowforever-launcher
 Terminal=false
@@ -293,10 +293,10 @@ EOF
 }
 
 do_install() {
-    [[ $EUID -ne 0 ]] || fail "Nie uruchamiaj launchera jako root (bez sudo)."
-    local t; for t in curl tar python3 find; do has "$t" || fail "Brak programu: $t"; done
+    [[ $EUID -ne 0 ]] || fail "Do not run the launcher as root (no sudo)."
+    local t; for t in curl tar python3 find; do has "$t" || fail "Missing program: $t"; done
 
-    say "$APP $VERSION – instalacja"
+    say "$APP $VERSION – installation"
     mkdir -p "$BASE" "$TOOLS" "$CACHE" "$(dirname "$BIN")"
     load_conf
 
@@ -318,79 +318,79 @@ do_install() {
 
     # 4) Battle.net
     if [[ -f "$BNET_EXE" ]]; then
-        say "Battle.net jest już zainstalowany w prefiksie."
+        say "Battle.net is already installed in the prefix."
     else
-        say "Pobieram instalator Battle.net…"
+        say "Downloading the Battle.net installer…"
         download "$BNET_SETUP_URL" "$CACHE/Battle.net-Setup.exe" \
-            || fail "Pobieranie instalatora Battle.net nie powiodło się."
+            || fail "Downloading the Battle.net installer failed."
 
-        info "Za chwilę otworzy się instalator Battle.net.
+        info "The Battle.net installer will open in a moment.
 
-Pierwsze uruchomienie może potrwać kilka minut (Proton przygotowuje środowisko i pobiera Steam Runtime).
+The first start can take a few minutes (Proton prepares the prefix and downloads the Steam Runtime).
 
-Po instalacji:
-1. Zaloguj się i zaznacz „Zapamiętaj mnie”.
-2. Wybierz World of Warcraft → menu wersji → WoW Forever.
-3. Kliknij Zainstaluj i poczekaj na pobranie gry.
+After the installation:
+1. Sign in and tick \"Remember me\".
+2. Choose World of Warcraft → game version → WoW Forever.
+3. Click Install and wait for the game to download.
 
-Potem uruchamiaj grę skrótem „WoW Forever” – bez wpisywania hasła."
+From then on start the game with the \"WoW Forever\" shortcut – no password needed."
 
-        say "Uruchamiam instalator Battle.net (może to chwilę potrwać)…"
-        run_win "$CACHE/Battle.net-Setup.exe" --lang=plPL --installpath="$BNET_WIN_DIR"
+        say "Starting the Battle.net installer (this can take a while)…"
+        run_win "$CACHE/Battle.net-Setup.exe" --lang=enUS --installpath="$BNET_WIN_DIR"
     fi
 
     if [[ -f "$BNET_EXE" ]]; then
         rm -f "$CACHE/Battle.net-Setup.exe"
-        info "Gotowe! 🎉
+        info "All done! 🎉
 
-W menu aplikacji znajdziesz:
-• „WoW Forever” – od razu uruchamia grę
-• „WoW Forever Launcher” – menu (Battle.net, addony, zamykanie)
+Your application menu now has:
+• WoW Forever – starts the game right away
+• WoW Forever Launcher – menu (Battle.net, AddOns, close)
 
-W trybie gry: Steam → Dodaj grę spoza Steam → „WoW Forever”."
+Gaming Mode: Steam → Add a Non-Steam Game → WoW Forever."
     else
-        fail "Instalator Battle.net zakończył się, ale nie widzę pliku Battle.net.exe.
-Uruchom ponownie: wowforever install"
+        fail "The Battle.net installer finished, but Battle.net.exe was not found.
+Run it again: wowforever install"
     fi
 }
 
 do_uninstall() {
-    ask "Usunąć WoW Forever Launcher RAZEM z prefiksem?
+    ask "Remove WoW Forever Launcher TOGETHER with its prefix?
 
-To usunie też Battle.net i pobraną grę z:
+This also deletes Battle.net and the downloaded game from:
 $BASE" || return 0
     do_stop >/dev/null 2>&1 || true
     rm -rf "$BASE"
     rm -f "$APPS/wowforever-launcher.desktop" "$APPS/wowforever-play.desktop" "$ICON" "$BIN"
     has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1 || true
-    info "Launcher został usunięty."
+    info "The launcher has been removed."
 }
 
 do_menu() {
     ready || { do_install; return; }
-    local state="Battle.net: wyłączony"
-    bnet_running && state="Battle.net: działa"
-    local game="WoW Forever: nie zainstalowany"
-    [[ -n "$(forever_dir)" ]] && game="WoW Forever: gotowy do gry"
+    local state="Battle.net: not running"
+    bnet_running && state="Battle.net: running"
+    local game="WoW Forever: not installed"
+    [[ -n "$(forever_dir)" ]] && game="WoW Forever: ready to play"
     local text="$state  •  $game" choice=""
 
     if has_gui && has kdialog; then
         choice="$(kdialog --title "$APP" --menu "$text" \
-            play   "▶  Graj" \
-            bnet   "Otwórz Battle.net (logowanie, aktualizacje, ustawienia)" \
-            addons "Folder z addonami" \
-            stop   "Zamknij Battle.net i grę" \
-            log    "Pokaż log" \
-            uninstall "Odinstaluj launcher" 2>/dev/null)"
+            play   "▶  Play" \
+            bnet   "Open Battle.net (sign-in, updates, settings)" \
+            addons "AddOns folder" \
+            stop   "Close Battle.net and the game" \
+            log    "Show log" \
+            uninstall "Uninstall launcher" 2>/dev/null)"
     elif has_gui && has zenity; then
         choice="$(zenity --list --title="$APP" --text="$text" --width=460 --height=340 \
-            --column=id --column="Akcja" --hide-column=1 --print-column=1 \
-            play   "▶  Graj" \
-            bnet   "Otwórz Battle.net (logowanie, aktualizacje, ustawienia)" \
-            addons "Folder z addonami" \
-            stop   "Zamknij Battle.net i grę" \
-            log    "Pokaż log" \
-            uninstall "Odinstaluj launcher" 2>/dev/null)"
+            --column=id --column="Action" --hide-column=1 --print-column=1 \
+            play   "▶  Play" \
+            bnet   "Open Battle.net (sign-in, updates, settings)" \
+            addons "AddOns folder" \
+            stop   "Close Battle.net and the game" \
+            log    "Show log" \
+            uninstall "Uninstall launcher" 2>/dev/null)"
     else
         echo "$text"
         select c in play bnet addons stop log uninstall; do choice="$c"; break; done
@@ -407,14 +407,14 @@ usage() {
     cat <<EOF
 $APP $VERSION
 
-  wowforever              menu launchera (przy pierwszym uruchomieniu: instalacja)
-  wowforever play         uruchom WoW Forever od razu
-  wowforever bnet         otwórz Battle.net
-  wowforever addons       otwórz folder Interface/AddOns
-  wowforever stop         zamknij Battle.net i grę
-  wowforever install      zainstaluj / napraw instalację
-  wowforever log          pokaż log
-  wowforever uninstall    usuń launcher, prefiks i grę
+  wowforever              launcher menu (installs on first run)
+  wowforever play         start WoW Forever right away
+  wowforever bnet         open Battle.net
+  wowforever addons       open the Interface/AddOns folder
+  wowforever stop         close Battle.net and the game
+  wowforever install      install / repair
+  wowforever log          show the log
+  wowforever uninstall    remove the launcher, prefix and game
 EOF
 }
 
