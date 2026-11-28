@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.4.2"
+VERSION="1.4.3"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -288,8 +288,16 @@ detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env 
     [[ "$GPU_MODE" == off ]] && { GPU_NAME="(dedicated-GPU selection off)"; return 0; }
     (( "$(gpu_count)" >= 2 )) || return 0               # single GPU: nothing to choose
 
-    # 1) switcheroo-control (present on Bazzite) launches on the dedicated GPU itself.
-    if has switcherooctl; then
+    # 1) cardwire – Bazzite's GPU manager (replaces switcherooctl there).
+    if has cardwire && cardwire launch --help >/dev/null 2>&1; then
+        GPU_WRAP=(cardwire launch --)
+        GPU_NAME="dedicated GPU (cardwire)"
+        return 0
+    fi
+
+    # 2) switcheroo-control on other distributions. Never on systems that have
+    #    cardwire: Bazzite shows a deprecation notice every time it is called.
+    if ! has cardwire && has switcherooctl; then
         GPU_WRAP=(switcherooctl launch --)
         GPU_NAME="$(switcherooctl list 2>/dev/null | awk '
             /^Device:/              { name="" }
@@ -299,7 +307,7 @@ detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env 
         return 0
     fi
 
-    # 2) Fallback: pick the discrete card from the PCI graphics devices ourselves.
+    # 3) Fallback: pick the discrete card from the PCI graphics devices ourselves.
     local card dev vendor driver vram boot slot best="" best_vram=-1 nvidia=""
     shopt -s nullglob
     for card in /sys/class/drm/card[0-9] /sys/class/drm/card[0-9][0-9]; do
@@ -1407,25 +1415,52 @@ do_status() {   # tiny JSON used by the launcher window
     bnet_running && bnet=true
     [[ -n "$(find_game_dir)" ]] && gi=true
     game_running && game=true
-    detect_gpu
-    name="$(printf '%s' "$GPU_NAME" | tr -d '\\"')"
+    # Cheap on purpose: the window polls this every few seconds, so no GPU
+    # tools are run here (they only run when the game is launched).
+    name=""
     printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","version":"%s"}\n' \
         "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$VERSION"
 }
 
-open_window() {   # open $1 as an app window, best browser first, else a normal tab
+BROWSER_CMD=()
+default_browser() {   # BROWSER_CMD = the default browser, if it is Chromium-based (has --app)
+    BROWSER_CMD=()
+    has xdg-settings || return 1
+    local id; id="$(xdg-settings get default-web-browser 2>/dev/null)"; id="${id%.desktop}"
+    [[ -n "$id" ]] || return 1
+    local lid="${id,,}"
+    [[ "$lid" =~ (chrom|brave|edge|vivaldi|opera|helium|thorium|cromite|yandex) ]] || return 1
+    if has flatpak && flatpak info "$id" >/dev/null 2>&1; then BROWSER_CMD=(flatpak run "$id"); return 0; fi
+    local d f bin
+    for d in "$DATA/applications" /usr/local/share/applications /usr/share/applications; do
+        f="$d/$id.desktop"; [[ -f "$f" ]] || continue
+        bin="$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$f" | head -n1)"
+        if [[ -n "$bin" ]] && has "$bin"; then BROWSER_CMD=("$bin"); return 0; fi
+    done
+    return 1
+}
+
+open_window() {   # open $1 as an app window (no tabs or address bar) when possible
     local url="$1" b
-    for b in chromium chromium-browser brave-browser google-chrome google-chrome-stable \
-             microsoft-edge microsoft-edge-stable vivaldi-stable; do
-        if has "$b"; then "$b" --app="$url" --class=wowforever-launcher >>"$LOG" 2>&1 & return 0; fi
+    # 1) your default browser, if it supports app windows
+    if default_browser; then
+        "${BROWSER_CMD[@]}" --app="$url" >>"$LOG" 2>&1 & return 0
+    fi
+    # 2) any installed Chromium-family browser
+    for b in chromium chromium-browser brave-browser brave google-chrome google-chrome-stable \
+             microsoft-edge microsoft-edge-stable vivaldi-stable vivaldi opera helium-browser thorium-browser; do
+        if has "$b"; then "$b" --app="$url" >>"$LOG" 2>&1 & return 0; fi
     done
     if has flatpak; then
-        for b in com.google.Chrome org.chromium.Chromium com.brave.Browser com.microsoft.Edge; do
+        for b in com.brave.Browser com.google.Chrome org.chromium.Chromium com.microsoft.Edge \
+                 com.vivaldi.Vivaldi com.opera.Opera io.github.ungoogled_software.ungoogled_chromium \
+                 net.imput.helium; do
             if flatpak info "$b" >/dev/null 2>&1; then
                 flatpak run "$b" --app="$url" >>"$LOG" 2>&1 & return 0
             fi
         done
     fi
+    # 3) otherwise a normal browser window
     if has firefox; then firefox --new-window "$url" >>"$LOG" 2>&1 & return 0; fi
     xdg-open "$url" >/dev/null 2>&1 &
 }

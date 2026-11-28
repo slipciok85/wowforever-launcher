@@ -21,13 +21,13 @@
 
 ## Features
 
-- **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens in an app window via Chromium/Chrome/Brave/Edge, or your default browser otherwise.
+- **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens as an app window in your default browser when it is Chromium-based (Brave, Chrome, Chromium, Edge, Vivaldi, Opera…), otherwise in a normal browser window.
 - **Your own game logo**: By default the window shows the launcher's own crest and the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. It reuses a GE-Proton you already have (e.g. from ProtonUp-Qt).
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
 - **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. The launcher stays attached while the game runs, so Steam shows the correct playing status.
-- **Dedicated GPU, always**: On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `switcherooctl`, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
+- **Dedicated GPU, always**: On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
 - **Gaming optimizations**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
 - **Self-updating**: `wowforever update` pulls the newest launcher straight from GitHub.
 - **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
