@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.7"
+VERSION="1.6.8"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -45,7 +45,7 @@ set_paths
 BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
 GAME_RX='[Ww]ow[A-Za-z0-9_-]*\.exe'       # Wow.exe, WowClassic.exe, … (game client)
-GAME_START_TIMEOUT=180                     # seconds to wait for the game to appear
+GAME_START_TIMEOUT=300                     # seconds to wait for the game to appear
 INSTALL_TIMEOUT=$((60 * 60))               # seconds to wait for the Battle.net setup
 
 UMU=""
@@ -705,17 +705,42 @@ do_play() {
     fi
 
     # Stay alive while the game runs, so Steam (Gaming Mode) knows it is running.
-    local shown=0
+    # Battle.net often updates itself on start and restarts without the launch
+    # request, or closes on its own. Keep it going, hidden, and ask it again:
+    #  - Battle.net gone  -> start it again (hidden) with the launch request
+    #  - running, no game -> send the launch request again every 40 s
+    #  - only after that  -> show its window (sign-in expired, a question…)
+    local wrap=1 nowrap=0; [[ $attempt == plain ]] && { wrap=0; nowrap=1; }
+    local restarts=0 asks=0 shown=0 gone=0 since=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
-        # Hidden Battle.net still waiting after 45 s (sign-in expired, update, question)?
-        # Bring its window up so nothing is stuck invisibly.
-        if (( ${#hidden[@]} && ! shown && i >= 45 )) && bnet_running; then
-            log "play: no game after 45 s – showing Battle.net"
-            play_state starting "Battle.net needs your attention – see its window."
+        sleep 2; (( since += 2 ))
+        game_running && break
+        if ! bnet_running; then
+            (( gone += 2 ))
+            # Give its own updater/restart a few seconds before stepping in.
+            if (( gone >= 8 && restarts < 3 )); then
+                (( restarts++ )); gone=0; since=0
+                log "play: Battle.net is not running – starting it again (hidden, try $restarts)"
+                play_state starting "Starting Battle.net again…"
+                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" &
+                disown 2>/dev/null
+            fi
+            continue
+        fi
+        gone=0
+        if (( since >= 40 && asks < 2 && ! shown )); then
+            (( asks++ )); since=0
+            log "play: no game yet – asking Battle.net again (hidden, try $asks)"
+            play_state starting "Asking Battle.net to start the game…"
+            RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" &
+            disown 2>/dev/null
+        elif (( since >= 40 && asks >= 2 && ! shown )); then
+            # Still nothing: Battle.net probably needs you (sign-in, update question).
+            log "play: no game after asking twice – showing Battle.net"
+            play_state starting "Battle.net needs you (sign-in or update) – its window is open."
             run_win "$BNET_EXE" & disown 2>/dev/null; shown=1
         fi
-        sleep 2
     done
     if game_running; then
         play_state clear
@@ -1381,6 +1406,10 @@ __WOWUI_PY__
   body{background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
     overflow:hidden;user-select:none;-webkit-user-select:none}
   .win{display:flex;height:100vh}
+  /* thin gold frame around the whole window, in the WoW launcher style */
+  body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:50;
+    border:2px solid rgba(206,156,66,.85);
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.6),inset 0 0 0 2px rgba(255,214,130,.18),inset 0 0 22px rgba(214,165,72,.12)}
 
   /* ---------- left: banner ---------- */
   .banner{position:relative;flex:1;min-width:0;overflow:hidden;
