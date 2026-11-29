@@ -32,6 +32,7 @@
   .tile svg{width:22px;height:22px}
   .rail .spacer{flex:1}
   .rail .gear{color:var(--muted);cursor:pointer;width:38px;height:38px;border-radius:10px;display:grid;place-items:center}
+  .rail .gear svg{width:22px;height:22px}
   .rail .gear:hover{color:var(--text);background:var(--panel)}
 
   /* ---- main ---- */
@@ -76,7 +77,11 @@
     -webkit-background-clip:text;background-clip:text;color:transparent}
   .title p{color:var(--muted);margin-top:8px;max-width:46ch}
   .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
-  .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch}
+  .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch;margin-left:auto}
+  .status-col{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+  .have-it{background:none;border:0;padding:0;color:var(--blue-hi);font:inherit;font-size:12.5px;cursor:pointer;
+    text-decoration:underline;text-underline-offset:3px}
+  .have-it:hover{color:#9fd3ff}
 
   /* installation progress */
   .prog{width:min(560px,52vw);background:rgba(20,27,40,.82);border:1px solid var(--line);border-radius:12px;
@@ -225,7 +230,7 @@
     </div>
     <div class="spacer"></div>
     <div class="gear" id="gear" title="Settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </div>
   </nav>
 
@@ -331,7 +336,10 @@
           </div>
         </div>
         <div class="cta">
-          <div class="status-txt" id="statusTxt">Checking…</div>
+          <div class="status-col">
+            <div class="status-txt" id="statusTxt">Checking…</div>
+            <button class="have-it" id="haveIt" hidden>Already have it? Choose its folder</button>
+          </div>
           <button class="play busy" id="playBtn" disabled>…</button>
         </div>
       </div>
@@ -344,6 +352,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>AddOns</button>
       <button class="btn" id="stopBtn" title="Close Battle.net and the game">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+      <button class="btn" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</button>
       <div class="grow"></div>
       <label class="toggle on" id="gpuTog" title="Use the dedicated GPU"><span class="sw"></span>Dedicated GPU</label>
       <label class="toggle on" id="optTog" title="Gaming optimizations"><span class="sw"></span>Optimized</label>
@@ -410,6 +419,7 @@ function render() {
 
   const btn = $("playBtn"), txt = $("statusTxt");
   btn.className = "play"; btn.disabled = false;
+  $("haveIt").hidden = !(st.installed === false || (st.installed && !st.game_installed && !st.game));
   const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
   const showProg = !!st.installing || waitingForInstaller;
   $("prog").hidden = !showProg; $("tagline").hidden = showProg;
@@ -421,6 +431,7 @@ function render() {
     else { bar.classList.add("indet"); $("progFill").style.width = ""; $("progPct").textContent = ""; }
     tick();
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
+    $("haveIt").hidden = true;
     txt.textContent = "Please wait…";
     return;
   }
@@ -438,7 +449,7 @@ function render() {
     txt.textContent = "Ready to play.";
   } else {
     btn.classList.add("install"); btn.textContent = "Get the game";
-    txt.textContent = "Install WoW Forever in Battle.net first.";
+    txt.textContent = "WoW Forever was not found.";
   }
 }
 
@@ -482,7 +493,10 @@ function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); 
 $("signCancel").onclick = () => dlg.close();
 $("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
 const setDlg = $("setDlg");
-$("gear").onclick = () => { if (typeof setDlg.showModal === "function") setDlg.showModal(); };
+function openSettings() { if (typeof setDlg.showModal === "function") setDlg.showModal(); }
+$("gear").onclick = openSettings;
+$("settingsBtn").onclick = openSettings;
+$("haveIt").onclick = () => api("use");
 $("setClose").onclick = () => setDlg.close();
 $("setUse").onclick = () => { setDlg.close(); api("use"); };
 $("setUpdate").onclick = () => { setDlg.close(); api("update"); };
@@ -492,6 +506,17 @@ $("setLog").onclick = () => { setDlg.close(); api("log"); };
 window.addEventListener("pagehide", () => {
   try { navigator.sendBeacon("/api/quit?t=" + encodeURIComponent(T)); } catch (e) {}
 });
+
+// A wide (landscape) window, centred – in case the browser ignored --window-size.
+(function () {
+  try {
+    const W = Math.min(1200, screen.availWidth - 40), H = Math.min(720, screen.availHeight - 40);
+    if (window.outerWidth < W - 40 || window.outerHeight > window.outerWidth * 0.8) {
+      window.resizeTo(W, H);
+      window.moveTo(Math.round((screen.availWidth - W) / 2), Math.round((screen.availHeight - H) / 2));
+    }
+  } catch (e) {}
+})();
 
 refresh();
 setInterval(tick, 1000);
