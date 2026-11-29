@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.4"
+VERSION="1.5.5"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -669,19 +669,44 @@ do_play() {
 
     notify "Starting WoW Forever…"
     log "play"
+    play_state starting "Starting through Battle.net…"
     # Battle.net reuses the saved login and starts the game straight away.
     # If the game is not installed yet, Battle.net simply opens on its page.
     bnet_running || bnet_apply_behavior   # Battle.net reads it when it starts
-    RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" &
-    disown 2>/dev/null || true
+
+    # Try the full set-up first; if Proton/umu gives up within seconds, try again
+    # without the dedicated-GPU wrapper and without GameMode (the usual suspects).
+    local attempt pid rc i started=0
+    for attempt in full plain; do
+        if [[ $attempt == full ]]; then
+            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+        else
+            log "play: retrying without GPU wrapper and GameMode"
+            play_state starting "Starting again with simpler settings…"
+            GPU_MODE=off RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+        fi
+        for ((i = 0; i < 25; i++)); do
+            sleep 1
+            kill -0 "$pid" 2>/dev/null || break
+            any_running && { started=1; break; }
+        done
+        if (( started )) || kill -0 "$pid" 2>/dev/null; then disown "$pid" 2>/dev/null; started=1; break; fi
+        wait "$pid"; rc=$?
+        any_running && { started=1; break; }
+        log "play: Battle.net did not start (attempt $attempt, exit $rc)"
+    done
+    if (( ! started )); then
+        play_state failed "Battle.net could not be started. Settings → Open the log shows why."
+        return 1
+    fi
 
     # Stay alive while the game runs, so Steam (Gaming Mode) knows it is running.
-    local i
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
         sleep 2
     done
     if game_running; then
+        play_state clear
         log "game started"
         perf_profile_on
         while game_running; do sleep 5; done
@@ -689,11 +714,24 @@ do_play() {
         log "game closed"
         # In Gaming Mode close Battle.net too, so no stray window is left behind.
         [[ -n "${SteamGameId:-}${SteamAppId:-}" ]] && do_stop quiet
-    elif [[ -n "${SteamGameId:-}${SteamAppId:-}" ]]; then
-        # Game did not start (e.g. not installed): keep Steam attached to Battle.net.
-        while any_running; do sleep 5; done
+    else
+        if bnet_running; then
+            play_state info "Battle.net is open – if the game did not start, press Play there (or install WoW Forever)."
+        else
+            play_state failed "The game did not start. Settings → Open the log shows why."
+        fi
+        log "play: no game after ${GAME_START_TIMEOUT}s"
+        # Gaming Mode: keep Steam attached to Battle.net.
+        if [[ -n "${SteamGameId:-}${SteamAppId:-}" ]]; then while any_running; do sleep 5; done; fi
     fi
     return 0
+}
+
+play_state() {   # play_state starting|failed|info|clear ["message"] – shown in the window
+    local f="$BASE/play.state"
+    if [[ "$1" == clear ]]; then rm -f "$f"; return 0; fi
+    local now; printf -v now '%(%s)T' -1
+    printf '%s\t%s\t%s\n' "$1" "$now" "${2//$'\t'/ }" >"$f.tmp" && mv -f "$f.tmp" "$f"
 }
 
 do_bnet() {
@@ -1416,6 +1454,7 @@ __WOWUI_PY__
   .title p{color:var(--muted);margin-top:8px;max-width:46ch}
   .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
   .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch;margin-left:auto}
+  .status-txt.warn{color:#ff9b8a}
   .status-col{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
   .have-it{background:none;border:0;padding:0;color:var(--blue-hi);font:inherit;font-size:12.5px;cursor:pointer;
     text-decoration:underline;text-underline-offset:3px}
@@ -1700,7 +1739,7 @@ function render() {
   setToggle($("hideTog"), st.hide_bnet !== "off");
 
   const btn = $("playBtn"), txt = $("statusTxt");
-  btn.className = "play"; btn.disabled = false;
+  btn.className = "play"; btn.disabled = false; txt.classList.remove("warn");
   $("haveIt").hidden = !(st.installed === false || (st.installed && !st.game_installed && !st.game));
   const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
   const showProg = !!st.installing || waitingForInstaller;
@@ -1726,9 +1765,14 @@ function render() {
   } else if (st.game) {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
     txt.textContent = "WoW Forever is running.";
-  } else if (busy) {
+  } else if (st.play === "failed" || st.play === "info") {
+    busy = false;
+    btn.textContent = "Play";
+    txt.textContent = st.play_msg || "The game did not start.";
+    txt.classList.toggle("warn", st.play === "failed");
+  } else if (busy || st.play === "starting") {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Starting…";
-    txt.textContent = "Launching through Battle.net…";
+    txt.textContent = st.play_msg || "Launching through Battle.net…";
   } else if (st.game_installed) {
     btn.textContent = "Play";
     txt.textContent = "Ready to play.";
@@ -1779,7 +1823,7 @@ $("playBtn").onclick = async () => {
   if ($("playBtn").disabled) return;
   if (st.installed === false) { askInstall(); api("install"); return; }
   if (!st.game_installed) { openSign(); return; }
-  busy = true; render(); await api("play"); setTimeout(refresh, 1500);
+  busy = true; st.play = ""; render(); await api("play"); setTimeout(refresh, 1500);
 };
 $("signinBtn").onclick = () => openSign();
 $("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("signin"); };
@@ -1893,6 +1937,16 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
     [[ -n "$(find_game_dir)" ]] && gi=true
     printf -v now '%(%s)T' -1
     local missing; missing="$(missing_parts)"
+    local pstate="" pmsg="" pts=0
+    if [[ -f "$BASE/play.state" ]]; then
+        IFS=$'\t' read -r pstate pts pmsg <"$BASE/play.state"
+        [[ "$pts" =~ ^[0-9]+$ ]] || pts=0
+        # "starting" only counts for a few minutes; messages stay for 10 minutes
+        if [[ "$P_GAME" == true ]] || { [[ "$pstate" == starting ]] && (( now - pts > 300 )); } || (( now - pts > 600 )); then
+            pstate=""; pmsg=""
+        fi
+        pmsg="$(printf '%s' "$pmsg" | tr -d '\\"')"
+    fi
     # Cheap on purpose: the window polls this every few seconds, so no GPU
     # tools are run here (they only run when the game is launched).
     name=""
@@ -1909,8 +1963,8 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
             progress_clear   # left over from an interrupted installation
         fi
     fi
-    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","missing":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
-        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$missing" "$VERSION" \
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","missing":"%s","play":"%s","play_msg":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
+        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$missing" "$pstate" "$pmsg" "$VERSION" \
         "$installing" "$ptext" "$ppct" "$psince" "$now"
 }
 

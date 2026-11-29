@@ -100,6 +100,7 @@
   .title p{color:var(--muted);margin-top:8px;max-width:46ch}
   .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
   .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch;margin-left:auto}
+  .status-txt.warn{color:#ff9b8a}
   .status-col{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
   .have-it{background:none;border:0;padding:0;color:var(--blue-hi);font:inherit;font-size:12.5px;cursor:pointer;
     text-decoration:underline;text-underline-offset:3px}
@@ -384,7 +385,7 @@ function render() {
   setToggle($("hideTog"), st.hide_bnet !== "off");
 
   const btn = $("playBtn"), txt = $("statusTxt");
-  btn.className = "play"; btn.disabled = false;
+  btn.className = "play"; btn.disabled = false; txt.classList.remove("warn");
   $("haveIt").hidden = !(st.installed === false || (st.installed && !st.game_installed && !st.game));
   const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
   const showProg = !!st.installing || waitingForInstaller;
@@ -410,9 +411,14 @@ function render() {
   } else if (st.game) {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
     txt.textContent = "WoW Forever is running.";
-  } else if (busy) {
+  } else if (st.play === "failed" || st.play === "info") {
+    busy = false;
+    btn.textContent = "Play";
+    txt.textContent = st.play_msg || "The game did not start.";
+    txt.classList.toggle("warn", st.play === "failed");
+  } else if (busy || st.play === "starting") {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Starting…";
-    txt.textContent = "Launching through Battle.net…";
+    txt.textContent = st.play_msg || "Launching through Battle.net…";
   } else if (st.game_installed) {
     btn.textContent = "Play";
     txt.textContent = "Ready to play.";
@@ -463,7 +469,7 @@ $("playBtn").onclick = async () => {
   if ($("playBtn").disabled) return;
   if (st.installed === false) { askInstall(); api("install"); return; }
   if (!st.game_installed) { openSign(); return; }
-  busy = true; render(); await api("play"); setTimeout(refresh, 1500);
+  busy = true; st.play = ""; render(); await api("play"); setTimeout(refresh, 1500);
 };
 $("signinBtn").onclick = () => openSign();
 $("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("signin"); };
