@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.3"
+VERSION="1.6.4"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1403,9 +1403,9 @@ __WOWUI_PY__
     background-size:260% 100%,100% 100%;background-repeat:no-repeat;
     -webkit-background-clip:text;background-clip:text;color:transparent;
     animation:shine 4.6s ease-in-out infinite,glow 4.6s ease-in-out infinite}
-  .logo-text span{font-size:clamp(18px,3vw,30px);letter-spacing:1.2px;margin-bottom:4px;animation-delay:.25s}
-  .logo-text b{font-weight:400;font-size:clamp(34px,6.2vw,62px);letter-spacing:.16em;text-transform:uppercase;padding-left:.16em}
-  .logo-text i{font-style:normal;font-size:clamp(11px,1.7vw,15px);letter-spacing:.55em;padding-left:.55em;text-transform:uppercase;
+  .logo-text span{font-size:clamp(21px,3.7vw,34px);letter-spacing:1.2px;margin-bottom:4px;animation-delay:.25s}
+  .logo-text b{font-weight:400;font-size:clamp(40px,7.7vw,74px);letter-spacing:.16em;text-transform:uppercase;padding-left:.16em}
+  .logo-text i{font-style:normal;font-size:clamp(12px,2.1vw,17px);letter-spacing:.55em;padding-left:.55em;text-transform:uppercase;
     margin-top:10px;animation-delay:-.35s}
   .banner.has-bg .logo-text b,.banner.has-bg .logo-text i{padding-left:0}
   @keyframes shine{0%{background-position:170% 0,0 0}60%,100%{background-position:-70% 0,0 0}}
