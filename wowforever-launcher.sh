@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.2"
+VERSION="1.6.3"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1789,16 +1789,16 @@ window.addEventListener("pagehide", () => {
   const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255"), CORE = sprite("255,250,230");
   function spawn(p, fresh) {
     p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
-    p.r = 0.5 + Math.random() * 1.9; p.vy = 0.25 + Math.random() * 0.75; p.sway = Math.random() * 6.28;
-    p.sw = 0.012 + Math.random() * 0.025; p.drift = (Math.random() - 0.5) * 0.25; p.spark = Math.random() < 0.18;
-    p.blue = Math.random() < 0.2; p.tw = Math.random() * 6.28; p.tws = 0.04 + Math.random() * 0.08; p.a = 0.35 + Math.random() * 0.6;
+    p.r = 0.5 + Math.random() * 1.9; p.vy = 0.1 + Math.random() * 0.3; p.sway = Math.random() * 6.28;
+    p.sw = 0.006 + Math.random() * 0.012; p.drift = (Math.random() - 0.5) * 0.1; p.spark = Math.random() < 0.18;
+    p.blue = Math.random() < 0.2; p.tw = Math.random() * 6.28; p.tws = 0.015 + Math.random() * 0.03; p.a = 0.18 + Math.random() * 0.32;
     return p;
   }
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = c.clientWidth; h = c.clientHeight; c.width = w * dpr; c.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(110, w * h / 3200));
+    const n = Math.round(Math.min(70, w * h / 5000));
     while (parts.length < n) parts.push(spawn({}, true));
     parts.length = n;
   }
@@ -1809,7 +1809,7 @@ window.addEventListener("pagehide", () => {
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
     for (const p of parts) {
-      p.y -= p.vy * dt; p.sway += p.sw * dt; p.x += (Math.sin(p.sway) * 0.45 + p.drift) * dt; p.tw += p.tws * dt;
+      p.y -= p.vy * dt; p.sway += p.sw * dt; p.x += (Math.sin(p.sway) * 0.22 + p.drift) * dt; p.tw += p.tws * dt;
       if (p.y < -10 || p.x < -20 || p.x > w + 20) spawn(p, false);
       const twinkle = 0.55 + 0.45 * Math.sin(p.tw);
       const fade = Math.max(0, Math.min(1, p.y / (h * 0.3))) * twinkle;
@@ -1817,7 +1817,7 @@ window.addEventListener("pagehide", () => {
       ctx.globalAlpha = Math.min(1, p.a * fade);
       ctx.drawImage(p.blue ? BLUE : GOLD, p.x - size / 2, p.y - size / 2, size, size);
       if (p.spark && twinkle > 0.8) {      // brief bright glint
-        const g = size * 0.45; ctx.globalAlpha = (twinkle - 0.8) * 5 * fade;
+        const g = size * 0.45; ctx.globalAlpha = (twinkle - 0.8) * 2.5 * fade;
         ctx.drawImage(CORE, p.x - g / 2, p.y - g / 2, g, g);
       }
     }
