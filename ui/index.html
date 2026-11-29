@@ -75,6 +75,9 @@
   .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
   .play.install{background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);color:#1b1206;box-shadow:0 8px 22px rgba(224,169,58,.28)}
   .play.busy{background:linear-gradient(180deg,#36414f,#222b38);color:var(--muted);box-shadow:none;cursor:default;transform:none}
+  .play .ring{display:inline-block;vertical-align:middle;width:24px;height:24px;border-radius:50%;
+    border:3px solid rgba(224,169,58,.18);border-top-color:var(--gold-hi);border-right-color:var(--gold);
+    filter:drop-shadow(0 0 6px rgba(240,194,96,.45));animation:spin .8s linear infinite}
   .status-txt{color:var(--muted);font-size:11.5px;text-align:center;margin-top:7px;min-height:17px}
   .status-txt.warn{color:#ff9b8a}
   .have-it{background:none;border:0;color:var(--blue-hi);font:inherit;font-size:11.5px;cursor:pointer;text-decoration:underline;
@@ -140,7 +143,7 @@
       <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span><span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
       <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
     </div>
-    <button class="play busy" id="playBtn" disabled>…</button>
+    <button class="play busy" id="playBtn" disabled aria-label="Loading"><span class="ring"></span></button>
     <div class="status-txt" id="statusTxt">Checking…</div>
     <button class="have-it" id="haveIt" hidden>Already have it? Choose its folder</button>
 
@@ -197,6 +200,11 @@ async function api(path, method = "POST") {
   } catch (e) { return null; }
 }
 
+function loading(btn, label) {   // spinning ring instead of text while the launcher works
+  if (!btn.querySelector(".ring")) btn.innerHTML = '<span class="ring"></span>';
+  btn.setAttribute("aria-label", label);
+}
+
 function render() {
   $("bnetDot").classList.toggle("on", !!st.bnet);
   $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
@@ -217,7 +225,7 @@ function render() {
     if (pct >= 0) { bar.classList.remove("indet"); $("progFill").style.width = Math.min(pct, 100) + "%"; $("progPct").textContent = pct + "%"; }
     else { bar.classList.add("indet"); $("progFill").style.width = ""; $("progPct").textContent = ""; }
     tick();
-    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
+    btn.classList.add("busy"); btn.disabled = true; loading(btn, "Installing");
     $("haveIt").hidden = true;
     txt.textContent = "The first setup can take a few minutes.";
     return;
@@ -236,7 +244,7 @@ function render() {
     txt.textContent = st.play_msg || "The game did not start.";
     txt.classList.toggle("warn", st.play === "failed");
   } else if (busy || st.play === "starting") {
-    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Starting…";
+    btn.classList.add("busy"); btn.disabled = true; loading(btn, "Starting");
     txt.textContent = st.play_msg || "Launching through Battle.net…";
   } else if (st.game_installed) {
     btn.textContent = "Play";

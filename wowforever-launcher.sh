@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.7.0"
+VERSION="1.7.1"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -706,6 +706,114 @@ mask_account() {   # slipciok@mail.com -> sl…@mail.com
     [[ -n "$a" ]] && printf '%s…' "${a:0:2}"
 }
 
+HIDER_PID=""
+bnet_hide_start() {   # keep Battle.net's windows minimized while the game is started (signed in only)
+    [[ -n "${DISPLAY:-}" ]] || return 0               # Proton/Wine windows live on XWayland/X11
+    rm -f "$BASE/hider.stop"
+    python3 - "$BASE/hider.stop" "$1" 2>>"$LOG" <<'__HIDER__' &
+# Minimizes Battle.net's windows (login splash, main window) while the game is
+# being started, so a signed-in Battle.net never shows up. Runs on XWayland/X11
+# through libX11 directly (no extra packages). Stops when STOPFILE appears or
+# after TIMEOUT seconds. Never touches other windows.
+import ctypes, ctypes.util, os, sys, time
+stop, timeout = sys.argv[1], float(sys.argv[2])
+lib = ctypes.util.find_library("X11") or "libX11.so.6"
+try:
+    x = ctypes.cdll.LoadLibrary(lib)
+except OSError:
+    sys.exit(0)
+vp, ul, ci = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+x.XOpenDisplay.restype = vp; x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x.XDefaultRootWindow.restype = ul; x.XDefaultRootWindow.argtypes = [vp]
+x.XDefaultScreen.restype = ci; x.XDefaultScreen.argtypes = [vp]
+x.XInternAtom.restype = ul; x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ci]
+x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ci, ul,
+    ctypes.POINTER(ul), ctypes.POINTER(ci), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
+x.XFree.argtypes = [vp]
+x.XQueryTree.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp), ctypes.POINTER(ctypes.c_uint)]
+class ClassHint(ctypes.Structure):
+    _fields_ = [("res_name", vp), ("res_class", vp)]
+x.XGetClassHint.argtypes = [vp, ul, ctypes.POINTER(ClassHint)]
+x.XIconifyWindow.argtypes = [vp, ul, ci]
+x.XFlush.argtypes = [vp]
+HANDLER = ctypes.CFUNCTYPE(ci, vp, vp)(lambda d, e: 0)   # ignore errors (windows vanish)
+x.XSetErrorHandler.argtypes = [vp]
+x.XSetErrorHandler(ctypes.cast(HANDLER, vp))
+
+dpy = x.XOpenDisplay(None)
+if not dpy:
+    sys.exit(0)
+root, scr = x.XDefaultRootWindow(dpy), x.XDefaultScreen(dpy)
+A_CLIENTS = x.XInternAtom(dpy, b"_NET_CLIENT_LIST", 0)
+A_WMSTATE = x.XInternAtom(dpy, b"WM_STATE", 0)
+
+def prop(w, atom, n=4096):
+    t, f, cnt, after, data = ul(), ci(), ul(), ul(), vp()
+    if x.XGetWindowProperty(dpy, w, atom, 0, n, 0, 0, ctypes.byref(t), ctypes.byref(f),
+                            ctypes.byref(cnt), ctypes.byref(after), ctypes.byref(data)) != 0 or not data:
+        return []
+    try:
+        if f.value != 32:
+            return []
+        return list(ctypes.cast(data, ctypes.POINTER(ul))[:cnt.value])
+    finally:
+        x.XFree(data)
+
+def children(w):
+    r, p, kids, n = ul(), ul(), vp(), ctypes.c_uint()
+    if not x.XQueryTree(dpy, w, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)) or not kids:
+        return []
+    try:
+        return list(ctypes.cast(kids, ctypes.POINTER(ul))[:n.value])
+    finally:
+        x.XFree(kids)
+
+def windows():
+    wins = prop(root, A_CLIENTS)
+    if wins:
+        return wins
+    out = []                                  # no EWMH list: top level + one level down
+    for w in children(root):
+        out.append(w); out.extend(children(w))
+    return out
+
+def is_bnet(w):
+    h = ClassHint()
+    if not x.XGetClassHint(dpy, w, ctypes.byref(h)):
+        return False
+    name = b""
+    for ptr in (h.res_name, h.res_class):
+        if ptr:
+            name += ctypes.string_at(ptr) + b" "
+            x.XFree(ptr)
+    return b"battle.net" in name.lower()
+
+end = time.time() + timeout
+hidden = 0
+while time.time() < end and not os.path.exists(stop):
+    for w in windows():
+        state = prop(w, A_WMSTATE, 2)
+        if state and state[0] == 3:           # already minimized
+            continue
+        if not state and prop(root, A_CLIENTS):
+            continue                          # not mapped yet
+        if is_bnet(w):
+            x.XIconifyWindow(dpy, w, scr); hidden += 1
+    x.XFlush(dpy)
+    time.sleep(0.15)
+print(f"bnet hider: minimized {hidden} time(s)", file=sys.stderr)
+__HIDER__
+    HIDER_PID=$!
+    log "play: keeping Battle.net windows hidden"
+}
+
+bnet_hide_stop() {
+    [[ -n "$HIDER_PID" ]] || return 0
+    : >"$BASE/hider.stop"
+    sleep 0.3; kill "$HIDER_PID" 2>/dev/null; wait "$HIDER_PID" 2>/dev/null
+    HIDER_PID=""; rm -f "$BASE/hider.stop"
+}
+
 do_play() {
     ready || { do_install; ready || return 1; }
     rotate_log
@@ -723,6 +831,9 @@ do_play() {
     # Signed in: start Battle.net minimized (no window at all).
     local -a hidden=()
     [[ -n "$(bnet_account)" ]] && hidden=(--autostarted)
+    # Battle.net still flashes its "Logging in" window and may open its main
+    # window; with a saved login neither is needed, so keep them minimized.
+    (( ${#hidden[@]} )) && bnet_hide_start $((GAME_START_TIMEOUT + 60))
     local attempt pid rc i started=0
     for attempt in full plain; do
         if [[ $attempt == full ]]; then
@@ -743,6 +854,7 @@ do_play() {
         log "play: Battle.net did not start (attempt $attempt, exit $rc)"
     done
     if (( ! started )); then
+        bnet_hide_stop
         play_state failed "Battle.net could not be started. Settings → Open the log shows why."
         return 1
     fi
@@ -787,10 +899,12 @@ do_play() {
         elif (( since >= 40 && asks >= 2 && ! shown )); then
             # Still nothing: Battle.net probably needs you (sign-in, update question).
             log "play: no game after asking twice – showing Battle.net"
+            bnet_hide_stop
             play_state starting "Battle.net needs you (sign-in or update) – its window is open."
             run_win "$BNET_EXE" & disown 2>/dev/null; shown=1
         fi
     done
+    bnet_hide_stop
     if game_running; then
         play_state clear
         log "game started"
@@ -1516,6 +1630,9 @@ __WOWUI_PY__
   .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
   .play.install{background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);color:#1b1206;box-shadow:0 8px 22px rgba(224,169,58,.28)}
   .play.busy{background:linear-gradient(180deg,#36414f,#222b38);color:var(--muted);box-shadow:none;cursor:default;transform:none}
+  .play .ring{display:inline-block;vertical-align:middle;width:24px;height:24px;border-radius:50%;
+    border:3px solid rgba(224,169,58,.18);border-top-color:var(--gold-hi);border-right-color:var(--gold);
+    filter:drop-shadow(0 0 6px rgba(240,194,96,.45));animation:spin .8s linear infinite}
   .status-txt{color:var(--muted);font-size:11.5px;text-align:center;margin-top:7px;min-height:17px}
   .status-txt.warn{color:#ff9b8a}
   .have-it{background:none;border:0;color:var(--blue-hi);font:inherit;font-size:11.5px;cursor:pointer;text-decoration:underline;
@@ -1581,7 +1698,7 @@ __WOWUI_PY__
       <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span><span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
       <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
     </div>
-    <button class="play busy" id="playBtn" disabled>…</button>
+    <button class="play busy" id="playBtn" disabled aria-label="Loading"><span class="ring"></span></button>
     <div class="status-txt" id="statusTxt">Checking…</div>
     <button class="have-it" id="haveIt" hidden>Already have it? Choose its folder</button>
 
@@ -1638,6 +1755,11 @@ async function api(path, method = "POST") {
   } catch (e) { return null; }
 }
 
+function loading(btn, label) {   // spinning ring instead of text while the launcher works
+  if (!btn.querySelector(".ring")) btn.innerHTML = '<span class="ring"></span>';
+  btn.setAttribute("aria-label", label);
+}
+
 function render() {
   $("bnetDot").classList.toggle("on", !!st.bnet);
   $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
@@ -1658,7 +1780,7 @@ function render() {
     if (pct >= 0) { bar.classList.remove("indet"); $("progFill").style.width = Math.min(pct, 100) + "%"; $("progPct").textContent = pct + "%"; }
     else { bar.classList.add("indet"); $("progFill").style.width = ""; $("progPct").textContent = ""; }
     tick();
-    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
+    btn.classList.add("busy"); btn.disabled = true; loading(btn, "Installing");
     $("haveIt").hidden = true;
     txt.textContent = "The first setup can take a few minutes.";
     return;
@@ -1677,7 +1799,7 @@ function render() {
     txt.textContent = st.play_msg || "The game did not start.";
     txt.classList.toggle("warn", st.play === "failed");
   } else if (busy || st.play === "starting") {
-    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Starting…";
+    btn.classList.add("busy"); btn.disabled = true; loading(btn, "Starting");
     txt.textContent = st.play_msg || "Launching through Battle.net…";
   } else if (st.game_installed) {
     btn.textContent = "Play";
