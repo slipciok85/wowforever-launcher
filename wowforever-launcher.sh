@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.8.0"
+VERSION="1.8.1"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -686,9 +686,9 @@ do_play() {
     if game_running; then notify "WoW Forever is already running."; return 0; fi
 
     log "play"
-    # Battle.net does not reliably start a game on its own ("--exec=launch" only
-    # opens the game page), so it opens on the WoW Forever page and you press
-    # its Play button. It closes itself once the game runs.
+    # Battle.net opens normally (visible) on the WoW Forever page and starts the
+    # game by itself; started hidden/minimized it only opened the page.
+    # It closes itself once the game runs.
     bnet_running || bnet_apply_behavior   # Battle.net reads it when it starts
     play_state starting "Opening Battle.net…"
 
@@ -717,14 +717,16 @@ do_play() {
         play_state failed "Battle.net could not be started. Settings → Open the log shows why."
         return 1
     fi
-    play_state starting "Press Play in Battle.net."
+    play_state starting "Starting the game through Battle.net…"
 
     # Wait for the game (as long as Battle.net is open), then stay alive while
-    # it runs, so Steam (Gaming Mode) knows it is running.
+    # it runs, so Steam (Gaming Mode) knows it is running. Battle.net normally
+    # presses Play by itself; only if nothing happens for a while, say so.
     local gone=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
         sleep 2
+        (( i == 90 )) && play_state starting "No game yet – press Play in Battle.net if it waits."
         if bnet_running; then gone=0; else (( gone += 2 )); (( gone >= 20 )) && break; fi
     done
     if game_running; then
