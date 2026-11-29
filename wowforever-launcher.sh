@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.7.4"
+VERSION="1.8.0"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -45,7 +45,7 @@ set_paths
 BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
 GAME_RX='[Ww]ow[A-Za-z0-9_-]*\.exe'       # Wow.exe, WowClassic.exe, … (game client)
-GAME_START_TIMEOUT=420                     # seconds to wait for the game to appear
+GAME_START_TIMEOUT=1800                    # seconds to wait for the game to appear
 INSTALL_TIMEOUT=$((60 * 60))               # seconds to wait for the Battle.net setup
 
 UMU=""
@@ -618,11 +618,6 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
-game_uid() {   # Battle.net product id of the game folder (e.g. from .flavor.info)
-    local d; d="$(find_game_dir)" || return 1
-    [[ -f "$d/.flavor.info" ]] && sed -n '2{s/[[:space:]]//g;p}' "$d/.flavor.info"
-}
-
 bnet_cfg_dir() {   # Battle.net's settings folder inside the prefix (prints it)
     local d
     for d in "$PREFIX"/drive_c/users/*/AppData/Roaming/Battle.net; do
@@ -634,8 +629,8 @@ bnet_cfg_dir() {   # Battle.net's settings folder inside the prefix (prints it)
     return 1
 }
 
-bnet_apply_behavior() {   # Battle.net settings: exit once a game starts, start minimized (hidden)
-    local dir launch=2 minimized=true
+bnet_apply_behavior() {   # Battle.net settings: exit once the game starts, open normally
+    local dir launch=2 minimized=false
     dir="$(bnet_cfg_dir)" || return 0
     mkdir -p "$dir"
     python3 - "$dir" "$launch" "$minimized" 2>>"$LOG" <<'__BNCFG__' && log "battle.net: exit-on-launch=$launch minimized=$minimized"
@@ -685,227 +680,28 @@ mask_account() {   # slipciok@mail.com -> sl…@mail.com
     [[ -n "$a" ]] && printf '%s…' "${a:0:2}"
 }
 
-HIDER_PID=""
-bnet_hide_start() {   # keep Battle.net minimized and press its Play button if it only opens the page
-    [[ -n "${DISPLAY:-}" ]] || return 0               # Proton/Wine windows live on XWayland/X11
-    rm -f "$BASE/hider.stop"
-    python3 - "$BASE/hider.stop" "$1" 2>>"$LOG" <<'__HIDER__' &
-# Battle.net helper (signed-in start). Battle.net often only opens the game page
-# for "--exec=launch" instead of starting the game, so this:
-#  - keeps the small "Logging in" window minimized,
-#  - once the main window has settled, brings it forward for a moment, presses
-#    Enter (the focused Play button) and minimizes it again – up to 3 times.
-# Uses libX11/libXtst through ctypes on XWayland/X11; touches only Battle.net
-# windows. Stops when STOPFILE appears or after TIMEOUT seconds.
-import ctypes, ctypes.util, os, sys, time
-stop, timeout = sys.argv[1], float(sys.argv[2])
-press = len(sys.argv) < 4 or sys.argv[3] != "nopress"
-def load(name, fallback):
-    try:
-        return ctypes.cdll.LoadLibrary(ctypes.util.find_library(name) or fallback)
-    except OSError:
-        return None
-x = load("X11", "libX11.so.6")
-if not x:
-    sys.exit(0)
-xt = load("Xtst", "libXtst.so.6")
-vp, ul, ci, ui = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
-x.XOpenDisplay.restype = vp; x.XOpenDisplay.argtypes = [ctypes.c_char_p]
-x.XDefaultRootWindow.restype = ul; x.XDefaultRootWindow.argtypes = [vp]
-x.XDefaultScreen.restype = ci; x.XDefaultScreen.argtypes = [vp]
-x.XInternAtom.restype = ul; x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ci]
-x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ci, ul,
-    ctypes.POINTER(ul), ctypes.POINTER(ci), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
-x.XFree.argtypes = [vp]
-x.XQueryTree.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp), ctypes.POINTER(ui)]
-class ClassHint(ctypes.Structure):
-    _fields_ = [("res_name", vp), ("res_class", vp)]
-x.XGetClassHint.argtypes = [vp, ul, ctypes.POINTER(ClassHint)]
-x.XGetGeometry.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ci), ctypes.POINTER(ci),
-    ctypes.POINTER(ui), ctypes.POINTER(ui), ctypes.POINTER(ui), ctypes.POINTER(ui)]
-x.XIconifyWindow.argtypes = [vp, ul, ci]
-x.XRaiseWindow.argtypes = [vp, ul]
-x.XSetInputFocus.argtypes = [vp, ul, ci, ul]
-x.XKeysymToKeycode.restype = ctypes.c_ubyte; x.XKeysymToKeycode.argtypes = [vp, ul]
-x.XFlush.argtypes = [vp]; x.XSync.argtypes = [vp, ci]
-class ClientMessage(ctypes.Structure):
-    _fields_ = [("type", ci), ("serial", ul), ("send_event", ci), ("display", vp), ("window", ul),
-                ("message_type", ul), ("format", ci), ("data", ctypes.c_long * 5)]
-class XEvent(ctypes.Union):
-    _fields_ = [("xclient", ClientMessage), ("pad", ctypes.c_long * 24)]
-x.XSendEvent.argtypes = [vp, ul, ci, ctypes.c_long, ctypes.POINTER(XEvent)]
-HANDLER = ctypes.CFUNCTYPE(ci, vp, vp)(lambda d, e: 0)   # ignore errors (windows vanish)
-x.XSetErrorHandler.argtypes = [vp]
-x.XSetErrorHandler(ctypes.cast(HANDLER, vp))
-if xt:
-    xt.XTestFakeKeyEvent.argtypes = [vp, ui, ci, ul]
-
-dpy = x.XOpenDisplay(None)
-if not dpy:
-    sys.exit(0)
-root, scr = x.XDefaultRootWindow(dpy), x.XDefaultScreen(dpy)
-A = lambda n: x.XInternAtom(dpy, n, 0)
-A_CLIENTS, A_WMSTATE, A_ACTIVE = A(b"_NET_CLIENT_LIST"), A(b"WM_STATE"), A(b"_NET_ACTIVE_WINDOW")
-A_NAME, A_WMNAME = A(b"_NET_WM_NAME"), A(b"WM_NAME")
-
-def raw(w, atom, n=4096):
-    t, f, cnt, after, data = ul(), ci(), ul(), ul(), vp()
-    if x.XGetWindowProperty(dpy, w, atom, 0, n, 0, 0, ctypes.byref(t), ctypes.byref(f),
-                            ctypes.byref(cnt), ctypes.byref(after), ctypes.byref(data)) != 0 or not data:
-        return None, 0
-    try:
-        if f.value == 32:
-            return list(ctypes.cast(data, ctypes.POINTER(ul))[:cnt.value]), 32
-        return ctypes.string_at(data, cnt.value), f.value
-    finally:
-        x.XFree(data)
-
-def longs(w, atom, n=4096):
-    v, f = raw(w, atom, n)
-    return v if f == 32 else []
-
-def title(w):
-    for atom in (A_NAME, A_WMNAME):
-        v, f = raw(w, atom, 256)
-        if f == 8 and v:
-            return v.decode("utf-8", "replace")
-    return ""
-
-def children(w):
-    r, p, kids, n = ul(), ul(), vp(), ui()
-    if not x.XQueryTree(dpy, w, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)) or not kids:
-        return []
-    try:
-        return list(ctypes.cast(kids, ctypes.POINTER(ul))[:n.value])
-    finally:
-        x.XFree(kids)
-
-def windows():
-    wins = longs(root, A_CLIENTS)
-    if wins:
-        return wins
-    out = []
-    for w in children(root):
-        out.append(w); out.extend(children(w))
-    return out
-
-def is_bnet(w):
-    h = ClassHint()
-    if not x.XGetClassHint(dpy, w, ctypes.byref(h)):
-        return False
-    name = b""
-    for ptr in (h.res_name, h.res_class):
-        if ptr:
-            name += ctypes.string_at(ptr) + b" "
-            x.XFree(ptr)
-    return b"battle.net" in name.lower()
-
-def size(w):
-    r, gx, gy, gw, gh, bw, d = ul(), ci(), ci(), ui(), ui(), ui(), ui()
-    if not x.XGetGeometry(dpy, w, ctypes.byref(r), ctypes.byref(gx), ctypes.byref(gy),
-                          ctypes.byref(gw), ctypes.byref(gh), ctypes.byref(bw), ctypes.byref(d)):
-        return 0, 0
-    return gw.value, gh.value
-
-def iconic(w):
-    s = longs(w, A_WMSTATE, 2)
-    return bool(s) and s[0] == 3
-
-def activate(w):
-    ev = XEvent()
-    ev.xclient.type = 33; ev.xclient.send_event = 1; ev.xclient.window = w
-    ev.xclient.message_type = A_ACTIVE; ev.xclient.format = 32
-    ev.xclient.data[0] = 2; ev.xclient.data[1] = 0           # source: pager, CurrentTime
-    x.XSendEvent(dpy, root, 0, (1 << 19) | (1 << 20), ctypes.byref(ev))
-    x.XRaiseWindow(dpy, w)
-    x.XSetInputFocus(dpy, w, 1, 0)
-    x.XFlush(dpy)
-
-def press_enter():
-    if not xt:
-        return False
-    kc = x.XKeysymToKeycode(dpy, 0xff0d)                      # XK_Return
-    xt.XTestFakeKeyEvent(dpy, kc, 1, 0); xt.XTestFakeKeyEvent(dpy, kc, 0, 30)
-    x.XFlush(dpy)
-    return True
-
-def log(msg):
-    print("bnet helper: " + msg, file=sys.stderr, flush=True)
-
-end = time.time() + timeout
-minimized = {}          # window -> times minimized (Battle.net sometimes restores itself)
-seen_main = None        # when the main window first appeared
-presses, last_press = 0, 0.0
-while time.time() < end and not os.path.exists(stop):
-    now = time.time()
-    for w in windows():
-        if not is_bnet(w):
-            continue
-        state = longs(w, A_WMSTATE, 2)
-        if not state:
-            continue                                          # not mapped
-        gw, gh = size(w)
-        main = gw >= 700 and gh >= 450 and "login" not in title(w).lower()
-        if main and press:
-            if seen_main is None:
-                seen_main = now; log("main window is up")
-            # Give the page time to load, then press Play (Enter) – 3 tries, 25 s apart.
-            if presses < 3 and now - seen_main >= 8 and now - last_press >= 25:
-                presses += 1; last_press = now
-                activate(w); time.sleep(0.6)
-                ok = press_enter()
-                log("pressed Play (Enter), try %d%s" % (presses, "" if ok else " – XTest missing"))
-                time.sleep(0.8)
-                x.XIconifyWindow(dpy, w, scr); x.XFlush(dpy)
-                continue
-        if not iconic(w) and minimized.get(w, 0) < 6:
-            minimized[w] = minimized.get(w, 0) + 1
-            x.XIconifyWindow(dpy, w, scr)
-    x.XFlush(dpy)
-    time.sleep(0.25)
-log("done (presses: %d)" % presses)
-__HIDER__
-    HIDER_PID=$!
-    log "play: Battle.net helper on (keeps it minimized, presses Play if needed)"
-}
-
-bnet_hide_stop() {
-    [[ -n "$HIDER_PID" ]] || return 0
-    : >"$BASE/hider.stop"
-    sleep 0.3; kill "$HIDER_PID" 2>/dev/null; wait "$HIDER_PID" 2>/dev/null
-    HIDER_PID=""; rm -f "$BASE/hider.stop"
-}
-
 do_play() {
     ready || { do_install; ready || return 1; }
     rotate_log
     if game_running; then notify "WoW Forever is already running."; return 0; fi
 
-    notify "Starting WoW Forever…"
     log "play"
-    play_state starting "Starting through Battle.net…"
-    # Battle.net reuses the saved login and starts the game straight away.
-    # If the game is not installed yet, Battle.net simply opens on its page.
+    # Battle.net does not reliably start a game on its own ("--exec=launch" only
+    # opens the game page), so it opens on the WoW Forever page and you press
+    # its Play button. It closes itself once the game runs.
     bnet_running || bnet_apply_behavior   # Battle.net reads it when it starts
+    play_state starting "Opening Battle.net…"
 
-    # Try the full set-up first; if Proton/umu gives up within seconds, try again
-    # without the dedicated-GPU wrapper and without GameMode (the usual suspects).
-    # Signed in: start Battle.net minimized (no window at all).
-    # Signed in: Battle.net's windows are kept minimized (no --autostarted:
-    # Battle.net may then ignore the launch request).
-    local -a hidden=()
-    [[ -n "$(bnet_account)" ]] && hidden=(1)
-    # Battle.net still flashes its "Logging in" window and may open its main
-    # window; with a saved login neither is needed, so keep them minimized.
-    (( ${#hidden[@]} )) && bnet_hide_start $((GAME_START_TIMEOUT + 60))
+    # If Proton/umu gives up within seconds, try again without the dedicated-GPU
+    # wrapper tool and without GameMode (the usual suspects).
     local attempt pid rc i started=0
     for attempt in full plain; do
         if [[ $attempt == full ]]; then
-            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" & pid=$!
+            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
         else
             log "play: retrying without the GPU wrapper tool and GameMode (still on the dedicated GPU)"
-            play_state starting "Starting again with simpler settings…"
-            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" & pid=$!
+            play_state starting "Opening Battle.net again with simpler settings…"
+            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
         fi
         for ((i = 0; i < 25; i++)); do
             sleep 1
@@ -918,58 +714,19 @@ do_play() {
         log "play: Battle.net did not start (attempt $attempt, exit $rc)"
     done
     if (( ! started )); then
-        bnet_hide_stop
         play_state failed "Battle.net could not be started. Settings → Open the log shows why."
         return 1
     fi
+    play_state starting "Press Play in Battle.net."
 
-    # Stay alive while the game runs, so Steam (Gaming Mode) knows it is running.
-    # Battle.net often updates itself on start and restarts without the launch
-    # request, or closes on its own. Keep it going, hidden, and ask it again:
-    #  - Battle.net gone  -> start it again (hidden) with the launch request
-    #  - running, no game -> ask again / start the client ourselves (see below)
-    #  - only after that  -> show its window (sign-in expired, a question…)
-    local wrap=1 nowrap=0; [[ $attempt == plain ]] && { wrap=0; nowrap=1; }
-    local restarts=0 step=0 gone=0 since=0
+    # Wait for the game (as long as Battle.net is open), then stay alive while
+    # it runs, so Steam (Gaming Mode) knows it is running.
+    local gone=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
-        sleep 2; (( since += 2 ))
-        game_running && break
-        if ! bnet_running; then
-            (( gone += 2 ))
-            # Give its own updater/restart a few seconds before stepping in.
-            if (( gone >= 8 && restarts < 3 )); then
-                (( restarts++ )); gone=0; since=0
-                log "play: Battle.net is not running – starting it again (hidden, try $restarts)"
-                play_state starting "Starting Battle.net again…"
-                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" &
-                disown 2>/dev/null
-            fi
-            continue
-        fi
-        gone=0
-        # Battle.net is up but no game yet. It may still be signing in or
-        # updating, or it only opened the game page. 40 s apart:
-        #   1. ask again ("launch WoWF")   2. ask by product id ("launch_uid …")
-        #   3. show Battle.net – it needs you (sign-in, update question)
-        (( since >= 40 )) || continue
-        since=0; (( step++ ))
-        case $step in
-            1|2)
-                local req="launch $PRODUCT_CODE" uid
-                if (( step == 2 )); then uid="$(game_uid)"; [[ -n "$uid" ]] && req="launch_uid $uid"; fi
-                log "play: no game yet – asking Battle.net again: $req"
-                play_state starting "Waiting for Battle.net to start the game…"
-                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="$req" --exec="focus play" &
-                disown 2>/dev/null ;;
-            3)
-                log "play: still no game – showing Battle.net"
-                bnet_hide_stop
-                play_state starting "Battle.net needs you – press Play there if it does not start."
-                run_win "$BNET_EXE" & disown 2>/dev/null ;;
-        esac
+        sleep 2
+        if bnet_running; then gone=0; else (( gone += 2 )); (( gone >= 20 )) && break; fi
     done
-    bnet_hide_stop
     if game_running; then
         play_state clear
         local gp; gp="$(prefix_pids "$GAME_RX" | head -n1)"
@@ -981,14 +738,8 @@ do_play() {
         # In Gaming Mode close Battle.net too, so no stray window is left behind.
         [[ -n "${SteamGameId:-}${SteamAppId:-}" ]] && do_stop quiet
     else
-        if bnet_running; then
-            play_state info "Battle.net is open – if the game did not start, press Play there (or install WoW Forever)."
-        else
-            play_state failed "The game did not start. Settings → Open the log shows why."
-        fi
-        log "play: no game after ${GAME_START_TIMEOUT}s"
-        # Gaming Mode: keep Steam attached to Battle.net.
-        if [[ -n "${SteamGameId:-}${SteamAppId:-}" ]]; then while any_running; do sleep 5; done; fi
+        play_state clear
+        log "play: no game (Battle.net closed or nothing pressed)"
     fi
     return 0
 }
@@ -1813,7 +1564,7 @@ function loading(btn, label) {   // spinning ring instead of text while the laun
 
 function render() {
   $("bnetDot").classList.toggle("on", !!st.bnet);
-  $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
+  $("bnetTxt").textContent = st.bnet ? "Battle.net running" : "Battle.net offline";
   $("gear").title = st.version ? "Settings · Launcher v" + st.version : "Settings";
   $("account").classList.toggle("signed", !!st.account);
   $("accName").textContent = st.account || (st.installed === false ? "Set up first" : "Not signed in");

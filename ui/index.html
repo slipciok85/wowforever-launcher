@@ -207,7 +207,7 @@ function loading(btn, label) {   // spinning ring instead of text while the laun
 
 function render() {
   $("bnetDot").classList.toggle("on", !!st.bnet);
-  $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
+  $("bnetTxt").textContent = st.bnet ? "Battle.net running" : "Battle.net offline";
   $("gear").title = st.version ? "Settings · Launcher v" + st.version : "Settings";
   $("account").classList.toggle("signed", !!st.account);
   $("accName").textContent = st.account || (st.installed === false ? "Set up first" : "Not signed in");
