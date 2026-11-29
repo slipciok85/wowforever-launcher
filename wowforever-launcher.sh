@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.7.3"
+VERSION="1.7.4"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -686,22 +686,30 @@ mask_account() {   # slipciok@mail.com -> sl…@mail.com
 }
 
 HIDER_PID=""
-bnet_hide_start() {   # keep Battle.net's windows minimized while the game is started (signed in only)
+bnet_hide_start() {   # keep Battle.net minimized and press its Play button if it only opens the page
     [[ -n "${DISPLAY:-}" ]] || return 0               # Proton/Wine windows live on XWayland/X11
     rm -f "$BASE/hider.stop"
     python3 - "$BASE/hider.stop" "$1" 2>>"$LOG" <<'__HIDER__' &
-# Minimizes Battle.net's windows (login splash, main window) while the game is
-# being started, so a signed-in Battle.net never shows up. Runs on XWayland/X11
-# through libX11 directly (no extra packages). Stops when STOPFILE appears or
-# after TIMEOUT seconds. Never touches other windows.
+# Battle.net helper (signed-in start). Battle.net often only opens the game page
+# for "--exec=launch" instead of starting the game, so this:
+#  - keeps the small "Logging in" window minimized,
+#  - once the main window has settled, brings it forward for a moment, presses
+#    Enter (the focused Play button) and minimizes it again – up to 3 times.
+# Uses libX11/libXtst through ctypes on XWayland/X11; touches only Battle.net
+# windows. Stops when STOPFILE appears or after TIMEOUT seconds.
 import ctypes, ctypes.util, os, sys, time
 stop, timeout = sys.argv[1], float(sys.argv[2])
-lib = ctypes.util.find_library("X11") or "libX11.so.6"
-try:
-    x = ctypes.cdll.LoadLibrary(lib)
-except OSError:
+press = len(sys.argv) < 4 or sys.argv[3] != "nopress"
+def load(name, fallback):
+    try:
+        return ctypes.cdll.LoadLibrary(ctypes.util.find_library(name) or fallback)
+    except OSError:
+        return None
+x = load("X11", "libX11.so.6")
+if not x:
     sys.exit(0)
-vp, ul, ci = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+xt = load("Xtst", "libXtst.so.6")
+vp, ul, ci, ui = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_uint
 x.XOpenDisplay.restype = vp; x.XOpenDisplay.argtypes = [ctypes.c_char_p]
 x.XDefaultRootWindow.restype = ul; x.XDefaultRootWindow.argtypes = [vp]
 x.XDefaultScreen.restype = ci; x.XDefaultScreen.argtypes = [vp]
@@ -709,37 +717,62 @@ x.XInternAtom.restype = ul; x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ci]
 x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ci, ul,
     ctypes.POINTER(ul), ctypes.POINTER(ci), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
 x.XFree.argtypes = [vp]
-x.XQueryTree.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp), ctypes.POINTER(ctypes.c_uint)]
+x.XQueryTree.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp), ctypes.POINTER(ui)]
 class ClassHint(ctypes.Structure):
     _fields_ = [("res_name", vp), ("res_class", vp)]
 x.XGetClassHint.argtypes = [vp, ul, ctypes.POINTER(ClassHint)]
+x.XGetGeometry.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ci), ctypes.POINTER(ci),
+    ctypes.POINTER(ui), ctypes.POINTER(ui), ctypes.POINTER(ui), ctypes.POINTER(ui)]
 x.XIconifyWindow.argtypes = [vp, ul, ci]
-x.XFlush.argtypes = [vp]
+x.XRaiseWindow.argtypes = [vp, ul]
+x.XSetInputFocus.argtypes = [vp, ul, ci, ul]
+x.XKeysymToKeycode.restype = ctypes.c_ubyte; x.XKeysymToKeycode.argtypes = [vp, ul]
+x.XFlush.argtypes = [vp]; x.XSync.argtypes = [vp, ci]
+class ClientMessage(ctypes.Structure):
+    _fields_ = [("type", ci), ("serial", ul), ("send_event", ci), ("display", vp), ("window", ul),
+                ("message_type", ul), ("format", ci), ("data", ctypes.c_long * 5)]
+class XEvent(ctypes.Union):
+    _fields_ = [("xclient", ClientMessage), ("pad", ctypes.c_long * 24)]
+x.XSendEvent.argtypes = [vp, ul, ci, ctypes.c_long, ctypes.POINTER(XEvent)]
 HANDLER = ctypes.CFUNCTYPE(ci, vp, vp)(lambda d, e: 0)   # ignore errors (windows vanish)
 x.XSetErrorHandler.argtypes = [vp]
 x.XSetErrorHandler(ctypes.cast(HANDLER, vp))
+if xt:
+    xt.XTestFakeKeyEvent.argtypes = [vp, ui, ci, ul]
 
 dpy = x.XOpenDisplay(None)
 if not dpy:
     sys.exit(0)
 root, scr = x.XDefaultRootWindow(dpy), x.XDefaultScreen(dpy)
-A_CLIENTS = x.XInternAtom(dpy, b"_NET_CLIENT_LIST", 0)
-A_WMSTATE = x.XInternAtom(dpy, b"WM_STATE", 0)
+A = lambda n: x.XInternAtom(dpy, n, 0)
+A_CLIENTS, A_WMSTATE, A_ACTIVE = A(b"_NET_CLIENT_LIST"), A(b"WM_STATE"), A(b"_NET_ACTIVE_WINDOW")
+A_NAME, A_WMNAME = A(b"_NET_WM_NAME"), A(b"WM_NAME")
 
-def prop(w, atom, n=4096):
+def raw(w, atom, n=4096):
     t, f, cnt, after, data = ul(), ci(), ul(), ul(), vp()
     if x.XGetWindowProperty(dpy, w, atom, 0, n, 0, 0, ctypes.byref(t), ctypes.byref(f),
                             ctypes.byref(cnt), ctypes.byref(after), ctypes.byref(data)) != 0 or not data:
-        return []
+        return None, 0
     try:
-        if f.value != 32:
-            return []
-        return list(ctypes.cast(data, ctypes.POINTER(ul))[:cnt.value])
+        if f.value == 32:
+            return list(ctypes.cast(data, ctypes.POINTER(ul))[:cnt.value]), 32
+        return ctypes.string_at(data, cnt.value), f.value
     finally:
         x.XFree(data)
 
+def longs(w, atom, n=4096):
+    v, f = raw(w, atom, n)
+    return v if f == 32 else []
+
+def title(w):
+    for atom in (A_NAME, A_WMNAME):
+        v, f = raw(w, atom, 256)
+        if f == 8 and v:
+            return v.decode("utf-8", "replace")
+    return ""
+
 def children(w):
-    r, p, kids, n = ul(), ul(), vp(), ctypes.c_uint()
+    r, p, kids, n = ul(), ul(), vp(), ui()
     if not x.XQueryTree(dpy, w, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)) or not kids:
         return []
     try:
@@ -748,10 +781,10 @@ def children(w):
         x.XFree(kids)
 
 def windows():
-    wins = prop(root, A_CLIENTS)
+    wins = longs(root, A_CLIENTS)
     if wins:
         return wins
-    out = []                                  # no EWMH list: top level + one level down
+    out = []
     for w in children(root):
         out.append(w); out.extend(children(w))
     return out
@@ -767,23 +800,73 @@ def is_bnet(w):
             x.XFree(ptr)
     return b"battle.net" in name.lower()
 
-end = time.time() + timeout
-hidden = 0
-while time.time() < end and not os.path.exists(stop):
-    for w in windows():
-        state = prop(w, A_WMSTATE, 2)
-        if state and state[0] == 3:           # already minimized
-            continue
-        if not state and prop(root, A_CLIENTS):
-            continue                          # not mapped yet
-        if is_bnet(w):
-            x.XIconifyWindow(dpy, w, scr); hidden += 1
+def size(w):
+    r, gx, gy, gw, gh, bw, d = ul(), ci(), ci(), ui(), ui(), ui(), ui()
+    if not x.XGetGeometry(dpy, w, ctypes.byref(r), ctypes.byref(gx), ctypes.byref(gy),
+                          ctypes.byref(gw), ctypes.byref(gh), ctypes.byref(bw), ctypes.byref(d)):
+        return 0, 0
+    return gw.value, gh.value
+
+def iconic(w):
+    s = longs(w, A_WMSTATE, 2)
+    return bool(s) and s[0] == 3
+
+def activate(w):
+    ev = XEvent()
+    ev.xclient.type = 33; ev.xclient.send_event = 1; ev.xclient.window = w
+    ev.xclient.message_type = A_ACTIVE; ev.xclient.format = 32
+    ev.xclient.data[0] = 2; ev.xclient.data[1] = 0           # source: pager, CurrentTime
+    x.XSendEvent(dpy, root, 0, (1 << 19) | (1 << 20), ctypes.byref(ev))
+    x.XRaiseWindow(dpy, w)
+    x.XSetInputFocus(dpy, w, 1, 0)
     x.XFlush(dpy)
-    time.sleep(0.15)
-print(f"bnet hider: minimized {hidden} time(s)", file=sys.stderr)
+
+def press_enter():
+    if not xt:
+        return False
+    kc = x.XKeysymToKeycode(dpy, 0xff0d)                      # XK_Return
+    xt.XTestFakeKeyEvent(dpy, kc, 1, 0); xt.XTestFakeKeyEvent(dpy, kc, 0, 30)
+    x.XFlush(dpy)
+    return True
+
+def log(msg):
+    print("bnet helper: " + msg, file=sys.stderr, flush=True)
+
+end = time.time() + timeout
+minimized = {}          # window -> times minimized (Battle.net sometimes restores itself)
+seen_main = None        # when the main window first appeared
+presses, last_press = 0, 0.0
+while time.time() < end and not os.path.exists(stop):
+    now = time.time()
+    for w in windows():
+        if not is_bnet(w):
+            continue
+        state = longs(w, A_WMSTATE, 2)
+        if not state:
+            continue                                          # not mapped
+        gw, gh = size(w)
+        main = gw >= 700 and gh >= 450 and "login" not in title(w).lower()
+        if main and press:
+            if seen_main is None:
+                seen_main = now; log("main window is up")
+            # Give the page time to load, then press Play (Enter) – 3 tries, 25 s apart.
+            if presses < 3 and now - seen_main >= 8 and now - last_press >= 25:
+                presses += 1; last_press = now
+                activate(w); time.sleep(0.6)
+                ok = press_enter()
+                log("pressed Play (Enter), try %d%s" % (presses, "" if ok else " – XTest missing"))
+                time.sleep(0.8)
+                x.XIconifyWindow(dpy, w, scr); x.XFlush(dpy)
+                continue
+        if not iconic(w) and minimized.get(w, 0) < 6:
+            minimized[w] = minimized.get(w, 0) + 1
+            x.XIconifyWindow(dpy, w, scr)
+    x.XFlush(dpy)
+    time.sleep(0.25)
+log("done (presses: %d)" % presses)
 __HIDER__
     HIDER_PID=$!
-    log "play: keeping Battle.net windows hidden"
+    log "play: Battle.net helper on (keeps it minimized, presses Play if needed)"
 }
 
 bnet_hide_stop() {
@@ -818,11 +901,11 @@ do_play() {
     local attempt pid rc i started=0
     for attempt in full plain; do
         if [[ $attempt == full ]]; then
-            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" & pid=$!
         else
             log "play: retrying without the GPU wrapper tool and GameMode (still on the dedicated GPU)"
             play_state starting "Starting again with simpler settings…"
-            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" & pid=$!
         fi
         for ((i = 0; i < 25; i++)); do
             sleep 1
@@ -859,7 +942,7 @@ do_play() {
                 (( restarts++ )); gone=0; since=0
                 log "play: Battle.net is not running – starting it again (hidden, try $restarts)"
                 play_state starting "Starting Battle.net again…"
-                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" &
+                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" --exec="focus play" &
                 disown 2>/dev/null
             fi
             continue
@@ -877,7 +960,7 @@ do_play() {
                 if (( step == 2 )); then uid="$(game_uid)"; [[ -n "$uid" ]] && req="launch_uid $uid"; fi
                 log "play: no game yet – asking Battle.net again: $req"
                 play_state starting "Waiting for Battle.net to start the game…"
-                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="$req" &
+                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="$req" --exec="focus play" &
                 disown 2>/dev/null ;;
             3)
                 log "play: still no game – showing Battle.net"
