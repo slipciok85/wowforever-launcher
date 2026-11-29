@@ -30,6 +30,7 @@
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
 - **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. The launcher stays attached while the game runs, so Steam shows the correct playing status.
 - **Dedicated GPU, always**: On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
+- **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Toggle *Hide Battle.net* in the window or `wowforever hidebnet off` to keep it open. Signing in still shows Battle.net normally.
 - **Gaming optimizations**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
 - **Self-updating**: `wowforever update` pulls the newest launcher straight from GitHub.
 - **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
@@ -80,6 +81,7 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever install` | Install / repair |
 | `wowforever update` | Update the launcher from GitHub |
 | `wowforever gpu [on\|off]` | Use the dedicated GPU for the game (on by default) |
+| `wowforever hidebnet [on\|off]` | Close Battle.net once the game starts (on by default) |
 | `wowforever optimize [on\|off]` | Gaming optimizations (on by default) |
 | `wowforever log` | Open the log file |
 | `wowforever uninstall` | Remove the launcher, the prefix **and the game** |

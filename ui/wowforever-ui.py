@@ -124,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._auth(q):
             return self._send(403, "forbidden")
         name = u.path[5:] if u.path.startswith("/api/") else ""
-        if name in ("gpu", "optimize"):
+        if name in ("gpu", "optimize", "hidebnet"):
             mode = q.get("mode", [""])[0]
             if mode not in ("on", "off"):
                 return self._send(400, "bad mode")

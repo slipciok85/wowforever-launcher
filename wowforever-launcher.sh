@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.1"
+VERSION="1.5.2"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -53,6 +53,7 @@ PROTON=""
 GAME_DIR=""
 GPU_MODE="auto"                            # auto = always use the dedicated GPU if present
 OPTIMIZE="on"                              # on = gaming optimizations (see optimizations())
+HIDE_BNET="on"                             # on = Battle.net closes itself once the game starts
 TMP_DIRS=()
 trap 'for d in "${TMP_DIRS[@]}"; do rm -rf "$d"; done' EXIT
 
@@ -130,7 +131,7 @@ load_conf() {
     local key val
     while IFS='=' read -r key val; do
         case "$key" in
-            UMU|PROTON|GAME_DIR|GPU_MODE|OPTIMIZE) printf -v "$key" '%s' "$val" ;;
+            UMU|PROTON|GAME_DIR|GPU_MODE|OPTIMIZE|HIDE_BNET) printf -v "$key" '%s' "$val" ;;
             PREFIX) [[ -n "$val" ]] && PREFIX="$val" ;;
         esac
     done <"$CONF"
@@ -145,6 +146,7 @@ save_conf() {
         printf 'GAME_DIR=%s\n' "$GAME_DIR"
         printf 'GPU_MODE=%s\n' "$GPU_MODE"
         printf 'OPTIMIZE=%s\n' "$OPTIMIZE"
+        printf 'HIDE_BNET=%s\n' "$HIDE_BNET"
         printf 'PREFIX=%s\n' "$PREFIX"
     } >"$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 }
@@ -587,6 +589,54 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
+bnet_apply_behavior() {   # Battle.net setting "When I launch a game": 2 = exit completely, 0 = stay open
+    local val=0 users="$PREFIX/drive_c/users" f u
+    [[ "$HIDE_BNET" == off ]] || val=2
+    [[ -d "$users" ]] || return 0
+    local -a files=()
+    shopt -s nullglob
+    for f in "$users"/*/AppData/Roaming/Battle.net/Battle.net.config; do files+=("$f"); done
+    shopt -u nullglob
+    if ((${#files[@]} == 0)); then
+        for u in "$users"/*; do
+            [[ -d "$u" && "${u##*/}" != Public ]] && { files+=("$u/AppData/Roaming/Battle.net/Battle.net.config"); break; }
+        done
+    fi
+    for f in "${files[@]}"; do
+        mkdir -p "$(dirname "$f")"
+        python3 - "$f" "$val" 2>>"$LOG" <<'__BNCFG__' && log "battle.net: GameLaunchWindowBehavior=$val"
+import json, os, sys
+path, val = sys.argv[1], sys.argv[2]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except Exception:
+        sys.exit(1)                      # unknown format: leave the file alone
+if not isinstance(data, dict):
+    sys.exit(1)
+client = data.setdefault("Client", {})
+if not isinstance(client, dict):
+    sys.exit(1)
+if client.get("GameLaunchWindowBehavior") != val:
+    client["GameLaunchWindowBehavior"] = val
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=4)
+    os.replace(path + ".tmp", path)
+__BNCFG__
+    done
+    return 0
+}
+
+do_hidebnet() {   # wowforever hidebnet [on|off]
+    load_conf
+    case "${1:-}" in on) HIDE_BNET=on; save_conf ;; off) HIDE_BNET=off; save_conf ;; esac
+    # Battle.net rewrites its settings while it runs; the value is applied on its next start.
+    bnet_running || bnet_apply_behavior
+    echo "Hide Battle.net when the game starts: $HIDE_BNET"
+}
+
 do_play() {
     ready || { do_install; ready || return 1; }
     rotate_log
@@ -596,6 +646,7 @@ do_play() {
     log "play"
     # Battle.net reuses the saved login and starts the game straight away.
     # If the game is not installed yet, Battle.net simply opens on its page.
+    bnet_running || bnet_apply_behavior   # Battle.net reads it when it starts
     RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" &
     disown 2>/dev/null || true
 
@@ -658,6 +709,7 @@ do_stop() {   # do_stop [quiet]
         [[ -n "$pids" ]] && kill -9 $pids 2>/dev/null
     fi
     log "stop"
+    bnet_apply_behavior   # Battle.net is closed now, so the setting sticks
     [[ "${1:-}" == quiet ]] || notify "Battle.net and the game have been closed."
     return 0
 }
@@ -905,6 +957,7 @@ From then on, start the game with the \"WoW Forever\" shortcut – no password n
 
     if [[ -f "$BNET_EXE" ]]; then
         rm -f "$CACHE/Battle.net-Setup.exe"
+        bnet_apply_behavior
         log "install: done"
         progress_clear
         exec 9>&-   # release the install lock
@@ -1025,6 +1078,7 @@ $APP $VERSION
   wowforever update       Update the launcher from GitHub
   wowforever gpu [on|off]       Use the dedicated GPU for the game (on by default)
   wowforever optimize [on|off]  Gaming optimizations (on by default)
+  wowforever hidebnet [on|off]  Close Battle.net once the game starts (on by default)
   wowforever log          Show the log
   wowforever uninstall    Remove the launcher, the prefix and the game
 EOF
@@ -1163,7 +1217,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._auth(q):
             return self._send(403, "forbidden")
         name = u.path[5:] if u.path.startswith("/api/") else ""
-        if name in ("gpu", "optimize"):
+        if name in ("gpu", "optimize", "hidebnet"):
             mode = q.get("mode", [""])[0]
             if mode not in ("on", "off"):
                 return self._send(400, "bad mode")
@@ -1275,8 +1329,17 @@ __WOWUI_PY__
     -webkit-background-clip:text;background-clip:text;color:transparent}
   .logo-text b{display:block;font-weight:400;font-size:clamp(42px,7.4vw,84px);letter-spacing:.16em;
     text-transform:uppercase;padding-left:.16em;
-    background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
-    -webkit-background-clip:text;background-clip:text;color:transparent}
+    background:
+      linear-gradient(105deg,transparent 42%,rgba(255,250,228,.95) 50%,transparent 58%),
+      linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+    background-size:260% 100%,100% 100%;background-repeat:no-repeat;
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:shine 6.5s ease-in-out infinite,glow 6.5s ease-in-out infinite}
+  @keyframes shine{0%{background-position:170% 0,0 0}55%,100%{background-position:-70% 0,0 0}}
+  @keyframes glow{0%,100%{filter:drop-shadow(0 0 10px rgba(255,190,90,.18))}
+    30%{filter:drop-shadow(0 0 22px rgba(255,205,120,.45))}}
+  .fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  @media (prefers-reduced-motion:reduce){.logo-text b{animation:none}}
   .hero .fade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 66%,rgba(8,11,17,.78) 88%,var(--bg) 100%)}
   .hero .inner{position:relative;padding:28px;display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap}
   .title h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(26px,4.4vw,46px);line-height:1.05;
@@ -1352,6 +1415,9 @@ __WOWUI_PY__
   .set-item:hover{border-color:#36506f;background:#1e2738}
   .set-item b{display:block;font-size:13.5px;margin-bottom:2px}
   .set-item span{color:var(--muted);font-size:12px}
+  .set-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
+  .set-row .txt{flex:1}.set-row .txt b{display:block;font-size:13.5px}.set-row .txt span{color:var(--muted);font-size:12px}
+  .set-row .sw{flex:none}
   .dlg .row{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 </style>
 </head>
@@ -1456,6 +1522,7 @@ __WOWUI_PY__
     <div class="hero">
       <div class="bg" id="bg"></div>
       <div class="bg-shade"></div>
+      <canvas class="fx" id="fx"></canvas>
       <div class="art">
         <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
         <div class="logo-text" id="logoText" hidden>
@@ -1494,6 +1561,7 @@ __WOWUI_PY__
       <div class="grow"></div>
       <label class="toggle on" id="gpuTog" title="Use the dedicated GPU"><span class="sw"></span>Dedicated GPU</label>
       <label class="toggle on" id="optTog" title="Gaming optimizations"><span class="sw"></span>Optimized</label>
+      <label class="toggle on" id="hideTog" title="Close Battle.net once the game has started"><span class="sw"></span>Hide Battle.net</label>
     </footer>
   </section>
 </div>
@@ -1514,6 +1582,8 @@ __WOWUI_PY__
   <div class="dlg">
     <h3>Settings</h3>
     <div class="set-list">
+      <label class="set-row toggle" id="closeTog"><span class="sw"></span>
+        <span class="txt"><b>Hide the launcher when the game starts</b><span>The window closes by itself once WoW Forever is running.</span></span></label>
       <button class="set-item" id="setUse"><b>Use an existing Battle.net or game folder…</b>
         <span>Already have Battle.net or WoW Forever on another drive? Pick its folder — nothing is downloaded again.</span></button>
       <button class="set-item" id="setUpdate"><b>Update the launcher</b>
@@ -1536,6 +1606,9 @@ const $ = (id) => document.getElementById(id);
 let st = {};
 let busy = false;
 let installAsked = 0;    // time the user asked for an installation (until the installer reports in)
+let closing = false;
+let closeOnPlay = true;  // hide the window once the game is running
+try { closeOnPlay = localStorage.getItem("closeOnPlay") !== "0"; } catch (e) {}
 let clockSkew = 0;       // server clock minus browser clock
 
 // Show the game logo the user dropped in; fall back to the styled name.
@@ -1558,6 +1631,7 @@ function render() {
   $("ver").textContent = st.version ? "v" + st.version : "";
   setToggle($("gpuTog"), st.gpu_mode !== "off");
   setToggle($("optTog"), st.optimize !== "off");
+  setToggle($("hideTog"), st.hide_bnet !== "off");
 
   const btn = $("playBtn"), txt = $("statusTxt");
   btn.className = "play"; btn.disabled = false;
@@ -1602,11 +1676,26 @@ function tick() {   // elapsed time of the current step
   $("progTime").textContent = Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0");
 }
 
+function closeLauncher() {
+  if (closing) return;
+  closing = true;
+  const txt = $("statusTxt"); if (txt) txt.textContent = "WoW Forever is running — closing…";
+  try { navigator.sendBeacon("/api/quit?t=" + encodeURIComponent(T)); } catch (e) {}
+  setTimeout(() => {
+    window.close();
+    // Some browsers refuse window.close() for a normal tab: show a clear message instead.
+    setTimeout(() => { document.body.innerHTML =
+      '<div style="height:100vh;display:grid;place-items:center;color:#8c97ab;font:16px system-ui;text-align:center">'
+      + 'WoW Forever is running.<br>You can close this window.</div>'; }, 500);
+  }, 1300);
+}
+
 async function refresh() {
   const s = await api("status", "GET");
   if (s) {
     st = s;
     if (st.now) clockSkew = st.now * 1000 - Date.now();
+    if (st.game && closeOnPlay) { render(); closeLauncher(); return; }
     if (st.game) busy = false;
     if (st.installing) installAsked = 0;
     if (st.installed && !st.installing) busy = false;
@@ -1628,6 +1717,7 @@ $("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("si
 $("addonsBtn").onclick = () => api("addons");
 $("stopBtn").onclick = async () => { busy = false; await api("stop"); setTimeout(refresh, 800); };
 $("gpuTog").onclick = async () => { const on = !$("gpuTog").classList.contains("on"); setToggle($("gpuTog"), on); await api("gpu?mode=" + (on ? "on" : "off")); };
+$("hideTog").onclick = async () => { const on = !$("hideTog").classList.contains("on"); setToggle($("hideTog"), on); await api("hidebnet?mode=" + (on ? "on" : "off")); };
 $("optTog").onclick = async () => { const on = !$("optTog").classList.contains("on"); setToggle($("optTog"), on); await api("optimize?mode=" + (on ? "on" : "off")); };
 
 const dlg = $("signDlg");
@@ -1635,6 +1725,9 @@ function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); 
 $("signCancel").onclick = () => dlg.close();
 $("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
 const setDlg = $("setDlg");
+setToggle($("closeTog"), closeOnPlay);
+$("closeTog").onclick = (e) => { e.preventDefault(); closeOnPlay = !closeOnPlay; setToggle($("closeTog"), closeOnPlay);
+  try { localStorage.setItem("closeOnPlay", closeOnPlay ? "1" : "0"); } catch (e) {} };
 function openSettings() { if (typeof setDlg.showModal === "function") setDlg.showModal(); }
 $("gear").onclick = openSettings;
 $("settingsBtn").onclick = openSettings;
@@ -1671,6 +1764,45 @@ window.addEventListener("pagehide", () => {
   } catch (e) {}
 })();
 
+// Floating embers and arcane motes behind the title (light on CPU, ~30 fps).
+(function particles() {
+  const c = $("fx"), ctx = c.getContext("2d");
+  const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let w = 0, h = 0, dpr = 1, parts = [], last = 0;
+  function spawn(p, fresh) {
+    p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
+    p.r = 0.6 + Math.random() * 1.9; p.vy = 0.12 + Math.random() * 0.42; p.sway = Math.random() * 6.28;
+    p.blue = Math.random() < 0.22; p.tw = Math.random() * 6.28; p.a = 0.25 + Math.random() * 0.55;
+    return p;
+  }
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = c.clientWidth; h = c.clientHeight; c.width = w * dpr; c.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.round(Math.min(110, w * h / 9000));
+    while (parts.length < n) parts.push(spawn({}, true));
+    parts.length = n;
+  }
+  function draw(t) {
+    requestAnimationFrame(draw);
+    if (document.hidden || t - last < 33) return;
+    const dt = Math.min(3, (t - last) / 16.7); last = t;
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "lighter";
+    for (const p of parts) {
+      if (!still) { p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt; }
+      if (p.y < -10) spawn(p, false);
+      const fade = Math.min(1, p.y / (h * 0.35)) * (0.6 + 0.4 * Math.sin(p.tw));
+      const col = p.blue ? "120,195,255" : "255,196,110";
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
+      g.addColorStop(0, "rgba(" + col + "," + (p.a * fade).toFixed(3) + ")");
+      g.addColorStop(1, "rgba(" + col + ",0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 5, 0, 6.2832); ctx.fill();
+    }
+  }
+  window.addEventListener("resize", resize); resize(); requestAnimationFrame(draw);
+})();
+
 refresh();
 setInterval(tick, 1000);
 </script>
@@ -1702,8 +1834,8 @@ do_status() {   # tiny JSON used by the launcher window
             progress_clear   # left over from an interrupted installation
         fi
     fi
-    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
-        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$VERSION" \
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
+        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$VERSION" \
         "$installing" "$ptext" "$ppct" "$psince" "$(date +%s)"
 }
 
@@ -1778,21 +1910,44 @@ try_launch() {   # start a browser; fail if it exits with an error within ~2 s
     return 0
 }
 
-open_window() {   # open $1 as an app window (no tabs or address bar) when possible
+reset_placement() {   # forget the remembered window size, so --window-size always applies
+    local pref="$1/Default/Preferences"
+    [[ -f "$pref" ]] || return 0
+    python3 - "$pref" 2>/dev/null <<'__PREFS__' || true
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+b = d.get("browser", {})
+if [b.pop(k) for k in ("app_window_placement", "window_placement") if k in b]:
+    json.dump(d, open(p, "w", encoding="utf-8"))
+__PREFS__
+}
+
+launch_app() {   # launch_app URL browser-command… – app window in its own small profile
+    local url="$1"; shift
+    # A separate profile starts a separate browser process, so the window always opens
+    # wide (a running browser ignores --window-size) and stays apart from your browsing.
+    local prof="$BASE/browser"
+    [[ "$1" == flatpak ]] && prof="$HOME/.var/app/$3/data/wowforever-launcher"
+    mkdir -p "$prof"; reset_placement "$prof"
+    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=1200,720 \
+               --no-first-run --no-default-browser-check
+}
+
+open_window() {   # open $1 as a wide app window (no tabs or address bar) when possible
     local url="$1" b
     # 1) your default browser, if it supports app windows
-    local size="--window-size=1200,720"    # a wide, landscape launcher window
-    if default_browser && try_launch "${BROWSER_CMD[@]}" --app="$url" "$size"; then return 0; fi
+    if default_browser && launch_app "$url" "${BROWSER_CMD[@]}"; then return 0; fi
     # 2) any installed Chromium-family browser
     for b in chromium chromium-browser brave-browser brave google-chrome google-chrome-stable \
              microsoft-edge microsoft-edge-stable vivaldi-stable vivaldi opera helium helium-browser thorium-browser; do
-        has "$b" && try_launch "$b" --app="$url" "$size" && return 0
+        has "$b" && launch_app "$url" "$b" && return 0
     done
     if has flatpak; then
         for b in com.brave.Browser com.google.Chrome org.chromium.Chromium com.microsoft.Edge \
                  com.vivaldi.Vivaldi com.opera.Opera io.github.ungoogled_software.ungoogled_chromium \
                  net.imput.helium; do
-            flatpak info "$b" >/dev/null 2>&1 && try_launch flatpak run "$b" --app="$url" "$size" && return 0
+            flatpak info "$b" >/dev/null 2>&1 && launch_app "$url" flatpak run "$b" && return 0
         done
     fi
     # 3) otherwise a normal browser window
@@ -1852,6 +2007,7 @@ do_use() {   # wowforever use [folder] – use an existing Battle.net or game fo
     if [[ -n "$pre" ]] && [[ -f "$pre/drive_c/Program Files (x86)/Battle.net/Battle.net.exe" || -f "$pre/drive_c/Program Files/Battle.net/Battle.net.exe" ]]; then
         do_stop quiet
         PREFIX="$pre"; set_paths; GAME_DIR=""; save_conf
+        bnet_apply_behavior
         progress "Looking for WoW Forever…"
         local g; g="$(find_game_everywhere)"; progress_clear
         [[ -n "$g" ]] && { GAME_DIR="$g"; save_conf; }
@@ -1952,6 +2108,7 @@ case "${1:-ui}" in
     logo)      shift; do_logo "$@" ;;
     use)       shift; do_use "$@" ;;
     background|bg) shift; do_background "$@" ;;
+    hidebnet)  shift; do_hidebnet "$@" ;;
     play)      do_play ;;
     bnet)      do_bnet ;;
     addons)    do_addons ;;
