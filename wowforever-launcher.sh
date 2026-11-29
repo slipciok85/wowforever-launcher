@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.5"
+VERSION="1.6.6"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1431,7 +1431,7 @@ __WOWUI_PY__
 
 
   .grow{flex:1}
-  .play{width:100%;height:46px;border:0;border-radius:9px;cursor:pointer;font:inherit;font-size:16px;font-weight:800;letter-spacing:1.2px;
+  .play{width:100%;height:46px;flex:none;border:0;border-radius:9px;cursor:pointer;font:inherit;font-size:16px;font-weight:800;letter-spacing:1.2px;
     text-transform:uppercase;color:#04121f;background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
     box-shadow:0 8px 22px rgba(28,155,255,.3),0 1px 0 rgba(255,255,255,.4) inset;transition:filter .12s,transform .12s}
   .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
@@ -1442,9 +1442,9 @@ __WOWUI_PY__
   .have-it{background:none;border:0;color:var(--blue-hi);font:inherit;font-size:11.5px;cursor:pointer;text-decoration:underline;
     text-underline-offset:3px;margin:2px auto 0;display:block}
 
-  .prog{margin-bottom:10px}
+  .prog{margin-bottom:8px;flex:none}
   .prog-head{display:flex;align-items:center;gap:8px;font-size:12px}
-  .prog-head #progTxt{flex:1;min-width:0}
+  .prog-head #progTxt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .prog-pct{color:var(--gold-hi);font-weight:700;font-variant-numeric:tabular-nums}
   .prog-time{color:var(--muted);font-variant-numeric:tabular-nums}
   .spin{width:13px;height:13px;border-radius:50%;flex:none;border:2px solid rgba(224,169,58,.25);border-top-color:var(--gold);animation:spin .9s linear infinite}
@@ -1687,7 +1687,7 @@ window.addEventListener("pagehide", () => {
 // A small landscape window, centred – in case the browser ignored --window-size.
 (function () {
   try {
-    const W = Math.min(680, screen.availWidth - 40), H = Math.min(360, screen.availHeight - 40);
+    const W = Math.min(620, screen.availWidth - 40), H = Math.min(280, screen.availHeight - 40);
     if (Math.abs(window.outerWidth - W) > 60 || window.outerHeight > window.outerWidth * 0.8) {
       window.resizeTo(W, H);
       window.moveTo(Math.round((screen.availWidth - W) / 2), Math.round((screen.availHeight - H) / 2));
@@ -1884,7 +1884,7 @@ launch_app() {   # launch_app URL browser-command… – app window in its own s
     local prof="$BASE/browser"
     [[ "$1" == flatpak ]] && prof="$HOME/.var/app/$3/data/wowforever-launcher"
     mkdir -p "$prof"; reset_placement "$prof"
-    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=680,360 --class=wowforever-launcher \
+    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=620,280 --class=wowforever-launcher \
                --no-first-run --no-default-browser-check
 }
 
