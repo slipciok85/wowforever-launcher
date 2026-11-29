@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.3"
+VERSION="1.5.4"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -904,6 +904,30 @@ existing_bnet_prefixes() {   # unique prefixes, without the one in use
     find_existing_bnet | sed 's#/drive_c/.*##' | awk -v own="$PREFIX" '$0 != own && !seen[$0]++'
 }
 
+finish_setup() {   # make the launcher ready around an existing Battle.net – nothing is reinstalled
+    mkdir -p "$BASE" "$TOOLS" "$CACHE"
+    exec 9>"$BASE/install.lock"
+    if has flock && ! flock -n 9; then return 0; fi
+    progress "Finishing the setup – looking for Proton…"
+    install_self
+    find_umu
+    find_proton
+    save_conf
+    write_icon; write_desktop; write_ui
+    bnet_apply_behavior
+    log "setup finished: umu=$UMU proton=$PROTON prefix=$PREFIX"
+    progress_clear
+    exec 9>&-
+}
+
+missing_parts() {   # what is still missing for "ready" (used by the window)
+    local m=""
+    [[ -n "$UMU" && -x "$UMU" ]] || m+="umu "
+    [[ "$PROTON" == GE-Proton || ( -n "$PROTON" && -f "$PROTON/proton" ) ]] || m+="proton "
+    [[ -f "$BNET_EXE" ]] || m+="battlenet "
+    printf '%s' "${m% }"
+}
+
 do_install() {
     [[ $EUID -ne 0 ]] || fail "Do not run the launcher as root (no sudo)."
     mkdir -p "$BASE"
@@ -1694,8 +1718,11 @@ function render() {
     return;
   }
   if (st.installed === false) {
-    btn.classList.add("install"); btn.textContent = "Install";
-    txt.textContent = "First run — set up Battle.net and the game.";
+    const needsBnet = (st.missing || "").indexOf("battlenet") >= 0;
+    btn.classList.add("install");
+    btn.textContent = needsBnet ? "Install" : "Finish setup";
+    txt.textContent = needsBnet ? "First run — set up Battle.net and the game."
+                                : "Battle.net found — one click to finish the setup.";
   } else if (st.game) {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
     txt.textContent = "WoW Forever is running.";
@@ -1865,6 +1892,7 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
     prefix_state                     # Battle.net / game running – one pass
     [[ -n "$(find_game_dir)" ]] && gi=true
     printf -v now '%(%s)T' -1
+    local missing; missing="$(missing_parts)"
     # Cheap on purpose: the window polls this every few seconds, so no GPU
     # tools are run here (they only run when the game is launched).
     name=""
@@ -1881,8 +1909,8 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
             progress_clear   # left over from an interrupted installation
         fi
     fi
-    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
-        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$VERSION" \
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","missing":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
+        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$missing" "$VERSION" \
         "$installing" "$ptext" "$ppct" "$psince" "$now"
 }
 
@@ -2048,9 +2076,17 @@ do_use() {   # wowforever use [folder] – use an existing Battle.net or game fo
     local q="$p" pre=""
     [[ "$q" == */drive_c/* || "$q" == */drive_c ]] && pre="${q%%/drive_c*}"
     while [[ -z "$pre" && "$q" != / ]]; do
-        [[ -d "$q/drive_c" ]] && pre="$q"
+        if   [[ -d "$q/drive_c" ]];     then pre="$q"
+        elif [[ -d "$q/pfx/drive_c" ]]; then pre="$q/pfx"      # Steam: compatdata/<id>/pfx
+        fi
         q="$(dirname "$q")"
     done
+    if [[ -z "$pre" ]]; then   # a folder that CONTAINS the prefix (e.g. ~/Games or a whole drive)
+        local hit
+        hit="$(timeout 30 find "$p" -maxdepth 6 \( -name windows -o -name 'World of Warcraft' \) -prune -o \
+               -type f -path '*/drive_c/Program Files*/Battle.net/Battle.net.exe' -print -quit 2>/dev/null)"
+        [[ -n "$hit" ]] && pre="${hit%%/drive_c/*}"
+    fi
     if [[ -n "$pre" ]] && [[ -f "$pre/drive_c/Program Files (x86)/Battle.net/Battle.net.exe" || -f "$pre/drive_c/Program Files/Battle.net/Battle.net.exe" ]]; then
         do_stop quiet
         PREFIX="$pre"; set_paths; GAME_DIR=""; save_conf
@@ -2060,6 +2096,9 @@ do_use() {   # wowforever use [folder] – use an existing Battle.net or game fo
         [[ -n "$g" ]] && { GAME_DIR="$g"; save_conf; }
         log "use: prefix $PREFIX, game ${g:-not found}"
         offer_remove_own_prefix "$old_prefix" "$own"
+        # Proton / umu not set up yet (e.g. an earlier setup stopped)? Finish it now.
+        ready || finish_setup
+        log "use: ready=$(ready && echo yes || echo "no – missing: $(missing_parts)")"
         info "Now using the Battle.net in:
 $PREFIX
 ${g:+

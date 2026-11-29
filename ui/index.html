@@ -402,8 +402,11 @@ function render() {
     return;
   }
   if (st.installed === false) {
-    btn.classList.add("install"); btn.textContent = "Install";
-    txt.textContent = "First run — set up Battle.net and the game.";
+    const needsBnet = (st.missing || "").indexOf("battlenet") >= 0;
+    btn.classList.add("install");
+    btn.textContent = needsBnet ? "Install" : "Finish setup";
+    txt.textContent = needsBnet ? "First run — set up Battle.net and the game."
+                                : "Battle.net found — one click to finish the setup.";
   } else if (st.game) {
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
     txt.textContent = "WoW Forever is running.";
