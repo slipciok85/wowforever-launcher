@@ -321,7 +321,7 @@ window.addEventListener("pagehide", () => {
 // A small landscape window, centred – in case the browser ignored --window-size.
 (function () {
   try {
-    const W = Math.min(620, screen.availWidth - 40), H = Math.min(280, screen.availHeight - 40);
+    const W = Math.min(620, screen.availWidth - 40), H = Math.min(340, screen.availHeight - 40);
     if (Math.abs(window.outerWidth - W) > 60 || window.outerHeight > window.outerWidth * 0.8) {
       window.resizeTo(W, H);
       window.moveTo(Math.round((screen.availWidth - W) / 2), Math.round((screen.availHeight - H) / 2));

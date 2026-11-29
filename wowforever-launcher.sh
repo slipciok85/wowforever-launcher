@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.6"
+VERSION="1.6.7"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1687,7 +1687,7 @@ window.addEventListener("pagehide", () => {
 // A small landscape window, centred – in case the browser ignored --window-size.
 (function () {
   try {
-    const W = Math.min(620, screen.availWidth - 40), H = Math.min(280, screen.availHeight - 40);
+    const W = Math.min(620, screen.availWidth - 40), H = Math.min(340, screen.availHeight - 40);
     if (Math.abs(window.outerWidth - W) > 60 || window.outerHeight > window.outerWidth * 0.8) {
       window.resizeTo(W, H);
       window.moveTo(Math.round((screen.availWidth - W) / 2), Math.round((screen.availHeight - H) / 2));
@@ -1884,7 +1884,7 @@ launch_app() {   # launch_app URL browser-command… – app window in its own s
     local prof="$BASE/browser"
     [[ "$1" == flatpak ]] && prof="$HOME/.var/app/$3/data/wowforever-launcher"
     mkdir -p "$prof"; reset_placement "$prof"
-    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=620,280 --class=wowforever-launcher \
+    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=620,340 --class=wowforever-launcher \
                --no-first-run --no-default-browser-check
 }
 
