@@ -31,20 +31,20 @@
   #gameLogo{max-width:80%;max-height:60%;object-fit:contain;filter:drop-shadow(0 12px 34px rgba(0,0,0,.6))}
   .logo-text{text-align:center;font-family:Georgia,"Times New Roman",serif;line-height:1}
   .banner.has-bg .logo-text{text-align:left;text-shadow:0 3px 16px rgba(0,0,0,.75)}
-  .logo-text span{display:block;font-size:clamp(18px,3vw,30px);letter-spacing:1.2px;margin-bottom:4px;
-    background:linear-gradient(180deg,#fff1cc,#e8c278 60%,#b8862e);-webkit-background-clip:text;background-clip:text;color:transparent}
-  .logo-text b{display:block;font-weight:400;font-size:clamp(34px,6.2vw,62px);letter-spacing:.16em;text-transform:uppercase;padding-left:.16em;
-    background:linear-gradient(105deg,transparent 42%,rgba(255,250,228,.95) 50%,transparent 58%),
-               linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+  .logo-text span,.logo-text b,.logo-text i{display:block;
+    background:linear-gradient(105deg,transparent 40%,rgba(255,252,236,.98) 49%,rgba(255,240,190,.6) 52%,transparent 60%),
+               linear-gradient(180deg,#fff7da 0%,#ffe08a 28%,#f2b843 52%,#b97a1a 74%,#ffd774 100%);
     background-size:260% 100%,100% 100%;background-repeat:no-repeat;
     -webkit-background-clip:text;background-clip:text;color:transparent;
-    animation:shine 6.5s ease-in-out infinite,glow 6.5s ease-in-out infinite}
-  .banner.has-bg .logo-text b{padding-left:0}
-  .logo-text i{display:block;font-style:normal;font-size:clamp(11px,1.7vw,15px);letter-spacing:.55em;padding-left:.55em;text-transform:uppercase;
-    color:#c9a45e;margin-top:10px;opacity:.9}
-  .banner.has-bg .logo-text i{padding-left:0}
-  @keyframes shine{0%{background-position:170% 0,0 0}55%,100%{background-position:-70% 0,0 0}}
-  @keyframes glow{0%,100%{filter:drop-shadow(0 0 8px rgba(255,190,90,.18))}30%{filter:drop-shadow(0 0 20px rgba(255,205,120,.45))}}
+    animation:shine 4.6s ease-in-out infinite,glow 4.6s ease-in-out infinite}
+  .logo-text span{font-size:clamp(18px,3vw,30px);letter-spacing:1.2px;margin-bottom:4px;animation-delay:.25s}
+  .logo-text b{font-weight:400;font-size:clamp(34px,6.2vw,62px);letter-spacing:.16em;text-transform:uppercase;padding-left:.16em}
+  .logo-text i{font-style:normal;font-size:clamp(11px,1.7vw,15px);letter-spacing:.55em;padding-left:.55em;text-transform:uppercase;
+    margin-top:10px;animation-delay:-.35s}
+  .banner.has-bg .logo-text b,.banner.has-bg .logo-text i{padding-left:0}
+  @keyframes shine{0%{background-position:170% 0,0 0}60%,100%{background-position:-70% 0,0 0}}
+  @keyframes glow{0%,100%{filter:drop-shadow(0 0 6px rgba(255,190,80,.28)) drop-shadow(0 2px 2px rgba(0,0,0,.5))}
+    35%{filter:drop-shadow(0 0 18px rgba(255,200,100,.6)) drop-shadow(0 2px 2px rgba(0,0,0,.5))}}
   .banner-foot{position:absolute;left:14px;bottom:12px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11.5px}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--off)}
   .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(81,208,138,.7)}
@@ -420,34 +420,40 @@ window.addEventListener("pagehide", () => {
     r.addColorStop(0, "rgba(" + rgb + ",1)"); r.addColorStop(0.25, "rgba(" + rgb + ",.55)"); r.addColorStop(1, "rgba(" + rgb + ",0)");
     g.fillStyle = r; g.fillRect(0, 0, 64, 64); return s;
   }
-  const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255");
+  const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255"), CORE = sprite("255,250,230");
   function spawn(p, fresh) {
     p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
-    p.r = 0.6 + Math.random() * 1.8; p.vy = 0.12 + Math.random() * 0.4; p.sway = Math.random() * 6.28;
-    p.blue = Math.random() < 0.22; p.tw = Math.random() * 6.28; p.a = 0.25 + Math.random() * 0.55;
+    p.r = 0.5 + Math.random() * 1.9; p.vy = 0.25 + Math.random() * 0.75; p.sway = Math.random() * 6.28;
+    p.sw = 0.012 + Math.random() * 0.025; p.drift = (Math.random() - 0.5) * 0.25; p.spark = Math.random() < 0.18;
+    p.blue = Math.random() < 0.2; p.tw = Math.random() * 6.28; p.tws = 0.04 + Math.random() * 0.08; p.a = 0.35 + Math.random() * 0.6;
     return p;
   }
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = c.clientWidth; h = c.clientHeight; c.width = w * dpr; c.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(90, w * h / 5500));
+    const n = Math.round(Math.min(110, w * h / 3200));
     while (parts.length < n) parts.push(spawn({}, true));
     parts.length = n;
   }
   function draw(t) {
     requestAnimationFrame(draw);
-    if (document.hidden || t - last < 33) return;
+    if (document.hidden || t - last < 16) return;
     const dt = Math.min(3, (t - last) / 16.7); last = t;
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
     for (const p of parts) {
-      p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt;
-      if (p.y < -10) spawn(p, false);
-      const fade = Math.max(0, Math.min(1, p.y / (h * 0.35))) * (0.6 + 0.4 * Math.sin(p.tw));
-      const size = p.r * 10;
-      ctx.globalAlpha = p.a * fade;
+      p.y -= p.vy * dt; p.sway += p.sw * dt; p.x += (Math.sin(p.sway) * 0.45 + p.drift) * dt; p.tw += p.tws * dt;
+      if (p.y < -10 || p.x < -20 || p.x > w + 20) spawn(p, false);
+      const twinkle = 0.55 + 0.45 * Math.sin(p.tw);
+      const fade = Math.max(0, Math.min(1, p.y / (h * 0.3))) * twinkle;
+      const size = p.r * 10 * (0.85 + 0.25 * twinkle);
+      ctx.globalAlpha = Math.min(1, p.a * fade);
       ctx.drawImage(p.blue ? BLUE : GOLD, p.x - size / 2, p.y - size / 2, size, size);
+      if (p.spark && twinkle > 0.8) {      // brief bright glint
+        const g = size * 0.45; ctx.globalAlpha = (twinkle - 0.8) * 5 * fade;
+        ctx.drawImage(CORE, p.x - g / 2, p.y - g / 2, g, g);
+      }
     }
     ctx.globalAlpha = 1;
   }
