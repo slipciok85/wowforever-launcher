@@ -21,17 +21,17 @@
 
 ## Features
 
-- **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens as an app window in your default browser when it is Chromium-based (Brave, Chrome, Chromium, Edge, Vivaldi, Opera…), otherwise in a normal browser window.
-- **Your own background picture**: ⚙ Settings → *Choose a background image…* (or `wowforever background /path/to/image.jpg`). The picture stays on your computer; the launcher darkens it only where text sits, so everything stays readable.
+- **Battle.net-style launcher window**: A small, clean dark window with a big **Play** button and live status – no switches to fiddle with. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens as an app window in your default browser when it is Chromium-based (Brave, Chrome, Chromium, Edge, Vivaldi, Opera…), otherwise in a normal browser window.
+- **Your own background picture**: `wowforever background /path/to/image.jpg` (`wowforever background --remove` to go back). The picture stays on your computer; the launcher darkens it only where text sits, so everything stays readable.
 - **Your own game logo**: By default the window shows the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. Any Proton already on your system is used first – GE-Proton, builds from ProtonPlus/ProtonUp-Qt, or Steam's own Proton (also on other drives) – so usually nothing has to be downloaded.
 - **Reuses an existing Battle.net and game**: Already have Battle.net from Lutris, Steam, Bottles, Heroic or Faugus – also on another drive? The launcher finds it and asks whether to use it, so nothing is downloaded again. You can also pick the folder yourself: ⚙ Settings → *Use an existing Battle.net or game folder*, or `wowforever use /path/to/folder`.
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
 - **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. The launcher stays attached while the game runs, so Steam shows the correct playing status.
-- **Dedicated GPU, always**: On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
-- **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Toggle *Hide Battle.net* in the window or `wowforever hidebnet off` to keep it open. Signing in still shows Battle.net normally.
-- **Gaming optimizations**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
+- **Dedicated GPU, always**: Always on. On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
+- **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Battle.net always starts hidden; its window only appears when you need to sign in. The launcher window closes itself once the game runs.
+- **Gaming optimizations, always on**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
 - **Self-updating**: `wowforever update` pulls the newest launcher straight from GitHub.
 - **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
 - Everything lives in `~/.local/share/wowforever-launcher`. No root, no `rpm-ostree`, no system changes. Works on immutable distros.
@@ -80,9 +80,8 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever stop` | Close Battle.net and the game |
 | `wowforever install` | Install / repair |
 | `wowforever update` | Update the launcher from GitHub |
-| `wowforever gpu [on\|off]` | Use the dedicated GPU for the game (on by default) |
-| `wowforever hidebnet [on\|off]` | Close Battle.net once the game starts (on by default) |
-| `wowforever optimize [on\|off]` | Gaming optimizations (on by default) |
+| `wowforever gpu` | Show the dedicated GPU the game runs on (always used) |
+| `wowforever optimize` | Show the gaming optimizations (always on) |
 | `wowforever log` | Open the log file |
 | `wowforever uninstall` | Remove the launcher, the prefix **and the game** |
 

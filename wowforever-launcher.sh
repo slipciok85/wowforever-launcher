@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.5"
+VERSION="1.6.0"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -51,9 +51,8 @@ INSTALL_TIMEOUT=$((60 * 60))               # seconds to wait for the Battle.net 
 UMU=""
 PROTON=""
 GAME_DIR=""
-GPU_MODE="auto"                            # auto = always use the dedicated GPU if present
-OPTIMIZE="on"                              # on = gaming optimizations (see optimizations())
-HIDE_BNET="on"                             # on = Battle.net closes itself once the game starts
+# Always on (no switches): the dedicated GPU, gaming optimizations, a hidden
+# Battle.net that closes once the game runs, and closing the launcher window.
 TMP_DIRS=()
 trap 'for d in "${TMP_DIRS[@]}"; do rm -rf "$d"; done' EXIT
 
@@ -131,7 +130,7 @@ load_conf() {
     local key val
     while IFS='=' read -r key val; do
         case "$key" in
-            UMU|PROTON|GAME_DIR|GPU_MODE|OPTIMIZE|HIDE_BNET) printf -v "$key" '%s' "$val" ;;
+            UMU|PROTON|GAME_DIR) printf -v "$key" '%s' "$val" ;;
             PREFIX) [[ -n "$val" ]] && PREFIX="$val" ;;
         esac
     done <"$CONF"
@@ -144,9 +143,6 @@ save_conf() {
         printf 'UMU=%s\n' "$UMU"
         printf 'PROTON=%s\n' "$PROTON"
         printf 'GAME_DIR=%s\n' "$GAME_DIR"
-        printf 'GPU_MODE=%s\n' "$GPU_MODE"
-        printf 'OPTIMIZE=%s\n' "$OPTIMIZE"
-        printf 'HIDE_BNET=%s\n' "$HIDE_BNET"
         printf 'PREFIX=%s\n' "$PREFIX"
     } >"$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 }
@@ -373,11 +369,14 @@ gpu_count() {   # number of PCI/display GPUs on the system
 
 detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env vars
     GPU_NAME=""; GPU_VARS=(); GPU_WRAP=()
-    [[ "$GPU_MODE" == off ]] && { GPU_NAME="(dedicated-GPU selection off)"; return 0; }
     (( "$(gpu_count)" >= 2 )) || return 0               # single GPU: nothing to choose
 
+    # GPU_NO_WRAP=1 (retry after a failed start): skip the wrapper tools and set
+    # the environment variables for the dedicated GPU directly.
+    local wrap_ok=1; [[ "${GPU_NO_WRAP:-0}" == 1 ]] && wrap_ok=0
+
     # 1) cardwire – Bazzite's GPU manager (replaces switcherooctl there).
-    if has cardwire && cardwire launch --help >/dev/null 2>&1; then
+    if (( wrap_ok )) && has cardwire && cardwire launch --help >/dev/null 2>&1; then
         GPU_WRAP=(cardwire launch --)
         GPU_NAME="dedicated GPU (cardwire)"
         return 0
@@ -385,7 +384,7 @@ detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env 
 
     # 2) switcheroo-control on other distributions. Never on systems that have
     #    cardwire: Bazzite shows a deprecation notice every time it is called.
-    if ! has cardwire && has switcherooctl; then
+    if (( wrap_ok )) && ! has cardwire && has switcherooctl; then
         GPU_WRAP=(switcherooctl launch --)
         GPU_NAME="$(switcherooctl list 2>/dev/null | awk '
             /^Device:/              { name="" }
@@ -420,14 +419,9 @@ detect_gpu() {   # choose how to run on the dedicated GPU: a wrapper and/or env 
     fi
 }
 
-do_gpu() {   # wowforever gpu [on|off]
+do_gpu() {   # wowforever gpu – show which GPU the game uses (always the dedicated one)
     load_conf
-    case "${1:-}" in
-        on)  GPU_MODE=auto; save_conf ;;
-        off) GPU_MODE=off;  save_conf ;;
-    esac
     detect_gpu
-    echo "Mode:    $GPU_MODE"
     echo "GPU:     ${GPU_NAME:-only one GPU found – nothing to switch}"
     echo "How:     ${GPU_WRAP[*]:-}${GPU_WRAP:+ }${GPU_VARS[*]:-(no change needed)}"
 }
@@ -442,7 +436,6 @@ PERF_HOLD_PID=""
 
 optimizations() {   # fills OPT_VARS (environment) and OPT_WRAP (command wrapper)
     OPT_VARS=(); OPT_WRAP=(); OPT_INFO=()
-    [[ "$OPTIMIZE" == off ]] && { OPT_INFO=("off"); return 0; }
 
     # NTSYNC: the fastest Windows synchronisation in the Linux kernel (Bazzite has it).
     # Without /dev/ntsync, Proton keeps using fsync/esync on its own.
@@ -467,7 +460,6 @@ optimizations() {   # fills OPT_VARS (environment) and OPT_WRAP (command wrapper
 }
 
 perf_profile_on() {   # hold the "performance" power profile while the game runs
-    [[ "$OPTIMIZE" == off ]] && return 0
     has powerprofilesctl || return 0
     powerprofilesctl launch -p performance -r "WoW Forever" -- sleep infinity >/dev/null 2>&1 &
     PERF_HOLD_PID=$!
@@ -485,16 +477,11 @@ perf_profile_off() {
     log "power profile: released"
 }
 
-do_optimize() {   # wowforever optimize [on|off]
+do_optimize() {   # wowforever optimize – show the gaming optimizations (always on)
     load_conf
-    case "${1:-}" in
-        on)  OPTIMIZE=on;  save_conf ;;
-        off) OPTIMIZE=off; save_conf ;;
-    esac
     detect_gpu; optimizations
-    echo "Gaming optimizations: $OPTIMIZE"
     echo "Active:  ${OPT_INFO[*]:-none}"
-    has powerprofilesctl && [[ "$OPTIMIZE" != off ]] && echo "Power:   performance profile while the game runs"
+    has powerprofilesctl && echo "Power:   performance profile while the game runs"
     echo "Env:     ${OPT_VARS[*]:-}"
 }
 
@@ -614,52 +601,66 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
-bnet_apply_behavior() {   # Battle.net setting "When I launch a game": 2 = exit completely, 0 = stay open
-    local val=0 users="$PREFIX/drive_c/users" f u
-    [[ "$HIDE_BNET" == off ]] || val=2
-    [[ -d "$users" ]] || return 0
-    local -a files=()
-    shopt -s nullglob
-    for f in "$users"/*/AppData/Roaming/Battle.net/Battle.net.config; do files+=("$f"); done
-    shopt -u nullglob
-    if ((${#files[@]} == 0)); then
-        for u in "$users"/*; do
-            [[ -d "$u" && "${u##*/}" != Public ]] && { files+=("$u/AppData/Roaming/Battle.net/Battle.net.config"); break; }
-        done
-    fi
-    for f in "${files[@]}"; do
-        mkdir -p "$(dirname "$f")"
-        python3 - "$f" "$val" 2>>"$LOG" <<'__BNCFG__' && log "battle.net: GameLaunchWindowBehavior=$val"
-import json, os, sys
-path, val = sys.argv[1], sys.argv[2]
-data = {}
-if os.path.exists(path):
-    try:
-        with open(path, encoding="utf-8-sig") as fh:
-            data = json.load(fh)
-    except Exception:
-        sys.exit(1)                      # unknown format: leave the file alone
-if not isinstance(data, dict):
-    sys.exit(1)
-client = data.setdefault("Client", {})
-if not isinstance(client, dict):
-    sys.exit(1)
-if client.get("GameLaunchWindowBehavior") != val:
-    client["GameLaunchWindowBehavior"] = val
+bnet_cfg_dir() {   # Battle.net's settings folder inside the prefix (prints it)
+    local d
+    for d in "$PREFIX"/drive_c/users/*/AppData/Roaming/Battle.net; do
+        [[ -d "$d" ]] && { printf '%s' "$d"; return 0; }
+    done
+    for d in "$PREFIX"/drive_c/users/*; do
+        [[ -d "$d" && "${d##*/}" != Public ]] && { printf '%s' "$d/AppData/Roaming/Battle.net"; return 0; }
+    done
+    return 1
+}
+
+bnet_apply_behavior() {   # Battle.net settings: exit once a game starts, start minimized (hidden)
+    local dir launch=2 minimized=true
+    dir="$(bnet_cfg_dir)" || return 0
+    mkdir -p "$dir"
+    python3 - "$dir" "$launch" "$minimized" 2>>"$LOG" <<'__BNCFG__' && log "battle.net: exit-on-launch=$launch minimized=$minimized"
+import glob, json, os, sys
+d, launch, minimized = sys.argv[1], sys.argv[2], sys.argv[3]
+main = os.path.join(d, "Battle.net.config")
+files = sorted(set(glob.glob(os.path.join(d, "*.config")) + [main]))
+for path in files:
+    data = {}
+    if os.path.exists(path):
+        try:
+            with open(path, encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+        except Exception:
+            continue                       # unknown format: leave it alone
+    elif path != main:
+        continue
+    if not isinstance(data, dict):
+        continue
+    if path != main and not isinstance(data.get("Client"), dict):
+        continue                           # only touch per-account files that have Client settings
+    client = data.setdefault("Client", {})
+    if not isinstance(client, dict):
+        continue
+    want = {"MinimizedOnStartup": minimized}
+    if path == main:
+        want["GameLaunchWindowBehavior"] = launch
+    if all(client.get(k) == v for k, v in want.items()):
+        continue
+    client.update(want)
     with open(path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=4)
     os.replace(path + ".tmp", path)
 __BNCFG__
-    done
     return 0
 }
 
-do_hidebnet() {   # wowforever hidebnet [on|off]
-    load_conf
-    case "${1:-}" in on) HIDE_BNET=on; save_conf ;; off) HIDE_BNET=off; save_conf ;; esac
-    # Battle.net rewrites its settings while it runs; the value is applied on its next start.
-    bnet_running || bnet_apply_behavior
-    echo "Hide Battle.net when the game starts: $HIDE_BNET"
+bnet_account() {   # the remembered Battle.net account (empty = sign-in needed)
+    local dir; dir="$(bnet_cfg_dir)" || return 0
+    [[ -d "$dir" ]] || return 0
+    sed -n 's/.*"SavedAccountNames"[[:space:]]*:[[:space:]]*"\([^",]*\).*/\1/p' "$dir"/*.config 2>/dev/null | head -n1
+}
+
+mask_account() {   # slipciok@mail.com -> sl…@mail.com
+    local a="$1"
+    [[ "$a" == *@* ]] && { printf '%s…@%s' "${a:0:2}" "${a#*@}"; return; }
+    [[ -n "$a" ]] && printf '%s…' "${a:0:2}"
 }
 
 do_play() {
@@ -676,14 +677,17 @@ do_play() {
 
     # Try the full set-up first; if Proton/umu gives up within seconds, try again
     # without the dedicated-GPU wrapper and without GameMode (the usual suspects).
+    # Signed in: start Battle.net minimized (no window at all).
+    local -a hidden=()
+    [[ -n "$(bnet_account)" ]] && hidden=(--autostarted)
     local attempt pid rc i started=0
     for attempt in full plain; do
         if [[ $attempt == full ]]; then
-            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+            RUN_WRAP=1 run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" & pid=$!
         else
-            log "play: retrying without GPU wrapper and GameMode"
+            log "play: retrying without the GPU wrapper tool and GameMode (still on the dedicated GPU)"
             play_state starting "Starting again with simpler settings…"
-            GPU_MODE=off RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
+            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" & pid=$!
         fi
         for ((i = 0; i < 25; i++)); do
             sleep 1
@@ -701,8 +705,16 @@ do_play() {
     fi
 
     # Stay alive while the game runs, so Steam (Gaming Mode) knows it is running.
+    local shown=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
+        # Hidden Battle.net still waiting after 45 s (sign-in expired, update, question)?
+        # Bring its window up so nothing is stuck invisibly.
+        if (( ${#hidden[@]} && ! shown && i >= 45 )) && bnet_running; then
+            log "play: no game after 45 s – showing Battle.net"
+            play_state starting "Battle.net needs your attention – see its window."
+            run_win "$BNET_EXE" & disown 2>/dev/null; shown=1
+        fi
         sleep 2
     done
     if game_running; then
@@ -734,9 +746,14 @@ play_state() {   # play_state starting|failed|info|clear ["message"] – shown i
     printf '%s\t%s\t%s\n' "$1" "$now" "${2//$'\t'/ }" >"$f.tmp" && mv -f "$f.tmp" "$f"
 }
 
-do_bnet() {
+do_bnet() {   # wowforever bnet [--signin]
     ready || { do_install; ready || return 1; }
     rotate_log
+    if [[ "${1:-}" == --signin && -n "$(bnet_account)" ]]; then
+        # Already signed in and remembered: no need to show Battle.net at all.
+        play_state info "Already signed in to Battle.net – just press Play."
+        return 0
+    fi
     notify "Opening Battle.net…"
     run_win "$BNET_EXE" &
     disown 2>/dev/null || true
@@ -870,6 +887,7 @@ Exec="$BIN" ui
 Icon=wowforever-launcher
 Terminal=false
 Categories=Game;
+StartupWMClass=wowforever-launcher
 Keywords=wow;warcraft;forever;battle.net;
 Actions=play;bnet;addons;stop;
 
@@ -901,6 +919,8 @@ Terminal=false
 Categories=Game;
 EOF
     has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1
+    # refresh the icon theme cache, so the menu shows the icon right away
+    has gtk-update-icon-cache && gtk-update-icon-cache -f -t -q "$DATA/icons/hicolor" >/dev/null 2>&1
     return 0
 }
 
@@ -1164,9 +1184,8 @@ $APP $VERSION
   wowforever stop         Close Battle.net and the game
   wowforever install      Install / repair
   wowforever update       Update the launcher from GitHub
-  wowforever gpu [on|off]       Use the dedicated GPU for the game (on by default)
-  wowforever optimize [on|off]  Gaming optimizations (on by default)
-  wowforever hidebnet [on|off]  Close Battle.net once the game starts (on by default)
+  wowforever gpu          Show the dedicated GPU the game runs on (always used)
+  wowforever optimize     Show the gaming optimizations (always on)
   wowforever log          Show the log
   wowforever uninstall    Remove the launcher, the prefix and the game
 EOF
@@ -1204,15 +1223,14 @@ last_seen = time.monotonic()
 # passed to the shell, so the API cannot be used to run arbitrary commands.
 ACTIONS = {
     "play":    ["play"],
-    "signin":  ["bnet"],
+    "signin":  ["bnet", "--signin"],
+    "bnet":    ["bnet"],
     "stop":    ["stop"],
     "addons":  ["addons"],
     "update":  ["update"],
     "install": ["install"],
     "use":     ["use"],
     "log":     ["log"],
-    "background":       ["background"],
-    "background_reset": ["background", "--remove"],
 }
 
 
@@ -1313,12 +1331,6 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._auth(q):
             return self._send(403, "forbidden")
         name = u.path[5:] if u.path.startswith("/api/") else ""
-        if name in ("gpu", "optimize", "hidebnet"):
-            mode = q.get("mode", [""])[0]
-            if mode not in ("on", "off"):
-                return self._send(400, "bad mode")
-            spawn([name, mode])
-            return self._send(200, '{"ok":true}', "application/json")
         if name == "quit":
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return self._send(200, "bye")
@@ -1360,177 +1372,127 @@ __WOWUI_PY__
 <title>WoW Forever Launcher</title>
 <style>
   :root{
-    --bg:#0a0d14; --bg2:#0e131d; --rail:#0c111a; --panel:#141b28; --panel2:#1a2230;
-    --line:#242e40; --text:#e9edf5; --muted:#8c97ab; --dim:#5f6b7f;
-    --blue:#1c9bff; --blue-hi:#5bb8ff; --blue-lo:#1374d6;
-    --gold:#e0a93a; --gold-hi:#ffe7a3; --ok:#51d08a; --off:#6b7688;
+    --bg:#0a0d14; --panel:#10151f; --panel2:#171e2b; --line:#232c3d; --text:#e9edf5; --muted:#8c97ab; --dim:#5f6b7f;
+    --blue:#1c9bff; --blue-hi:#5bb8ff; --blue-lo:#1374d6; --gold:#e0a93a; --gold-hi:#ffe7a3; --ok:#51d08a; --off:#6b7688;
   }
   *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none!important}
   html,body{height:100%}
-  body{background:var(--bg);color:var(--text);
-    font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
+  body{background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
     overflow:hidden;user-select:none;-webkit-user-select:none}
-  .app{display:grid;grid-template-columns:68px 1fr;height:100vh}
+  .win{display:flex;height:100vh}
 
-  /* ---- left rail ---- */
-  .rail{background:var(--rail);border-right:1px solid var(--line);
-    display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:14px}
-  .rail .logo{width:42px;height:42px;filter:drop-shadow(0 0 8px rgba(224,169,58,.3))}
-  .rail .tiles{display:flex;flex-direction:column;gap:10px;margin-top:6px}
-  .tile{width:42px;height:42px;border-radius:12px;border:1px solid var(--line);
-    background:linear-gradient(180deg,#1b2534,#121926);display:grid;place-items:center;
-    color:var(--muted);position:relative}
-  .tile.active{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue) inset, 0 0 14px rgba(28,155,255,.25)}
-  .tile.active::before{content:"";position:absolute;left:-10px;top:50%;transform:translateY(-50%);
-    width:3px;height:20px;border-radius:2px;background:var(--blue)}
-  .tile svg{width:22px;height:22px}
-  .rail .spacer{flex:1}
-  .rail .gear{color:var(--muted);cursor:pointer;width:38px;height:38px;border-radius:10px;display:grid;place-items:center}
-  .rail .gear svg{width:22px;height:22px}
-  .rail .gear:hover{color:var(--text);background:var(--panel)}
-
-  /* ---- main ---- */
-  .main{position:relative;display:flex;flex-direction:column;min-width:0;
-    background:
-      radial-gradient(900px 500px at 70% -10%, #1a2740 0%, transparent 60%),
-      linear-gradient(180deg,var(--bg2),var(--bg))}
-  .topbar{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);
-    background:rgba(10,13,20,.6);backdrop-filter:blur(6px)}
-  .topbar .brand{font-weight:700;letter-spacing:.3px}
-  .topbar .brand span{color:var(--gold)}
-  .topbar .grow{flex:1}
-  .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);
-    border-radius:999px;background:var(--panel);color:var(--muted);font-size:12.5px}
-  .dot{width:9px;height:9px;border-radius:50%;background:var(--off);box-shadow:0 0 0 0 rgba(0,0,0,0)}
-  .dot.on{background:var(--ok);box-shadow:0 0 10px rgba(81,208,138,.7)}
-  .signin{padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);
-    color:var(--text);cursor:pointer;font-weight:600;font-size:12.5px}
-  .signin:hover{border-color:var(--blue);color:var(--blue-hi)}
-
-  /* ---- hero ---- */
-  .hero{flex:1;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
-  .bg{position:absolute;inset:0;background-size:cover;background-position:right center;opacity:0;
-    transition:opacity .6s ease}
-  .hero.has-bg .bg{opacity:1}
-  /* darken only where text sits: left (title), bottom (buttons) and a touch at the top */
+  /* ---------- left: banner ---------- */
+  .banner{position:relative;flex:1;min-width:0;overflow:hidden;
+    background:radial-gradient(700px 420px at 60% 10%,#1b2a45 0%,transparent 65%),linear-gradient(180deg,#0e1420,#090c13)}
+  .bg{position:absolute;inset:0;background-size:cover;background-position:right center;opacity:0;transition:opacity .6s ease}
+  .banner.has-bg .bg{opacity:1}
   .bg-shade{position:absolute;inset:0;display:none;
-    background:
-      linear-gradient(90deg,rgba(8,11,17,.78) 0%,rgba(8,11,17,.45) 30%,rgba(8,11,17,0) 55%),
-      linear-gradient(0deg,rgba(8,11,17,.92) 0%,rgba(8,11,17,.55) 22%,rgba(8,11,17,0) 45%),
-      linear-gradient(180deg,rgba(8,11,17,.45) 0%,rgba(8,11,17,0) 18%)}
-  .hero.has-bg .bg-shade{display:block}
-  .hero.has-bg .art{place-items:center start;padding:3% 6% 170px 5%}
-  .hero.has-bg .logo-text{text-align:left;text-shadow:0 3px 18px rgba(0,0,0,.75)}
-  .hero.has-bg .logo-text b{padding-left:0}
-  .hero.has-bg #gameLogo{max-width:min(46%,560px)}
-  .hero.has-bg .title p{color:#c9d1de;text-shadow:0 2px 10px rgba(0,0,0,.8)}
-  .art{position:absolute;inset:0;display:grid;place-items:center;padding:3% 6% 160px;pointer-events:none}
-  #gameLogo{max-width:min(78%,760px);max-height:62%;object-fit:contain;
-    filter:drop-shadow(0 16px 44px rgba(0,0,0,.6))}
+    background:linear-gradient(90deg,rgba(8,11,17,.75) 0%,rgba(8,11,17,.35) 40%,rgba(8,11,17,0) 70%),
+               linear-gradient(0deg,rgba(8,11,17,.85) 0%,rgba(8,11,17,0) 30%)}
+  .banner.has-bg .bg-shade{display:block}
+  .fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .art{position:absolute;inset:0;display:grid;place-items:center;padding:0 7% 24px;pointer-events:none}
+  .banner.has-bg .art{place-items:center start}
+  #gameLogo{max-width:80%;max-height:60%;object-fit:contain;filter:drop-shadow(0 12px 34px rgba(0,0,0,.6))}
   .logo-text{text-align:center;font-family:Georgia,"Times New Roman",serif;line-height:1}
-  .logo-text span{display:block;font-size:clamp(26px,4vw,44px);letter-spacing:1.5px;margin-bottom:4px;
-    background:linear-gradient(180deg,#fff1cc,#e8c278 60%,#b8862e);
-    -webkit-background-clip:text;background-clip:text;color:transparent}
-  .logo-text b{display:block;font-weight:400;font-size:clamp(42px,7.4vw,84px);letter-spacing:.16em;
-    text-transform:uppercase;padding-left:.16em;
-    background:
-      linear-gradient(105deg,transparent 42%,rgba(255,250,228,.95) 50%,transparent 58%),
-      linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
+  .banner.has-bg .logo-text{text-align:left;text-shadow:0 3px 16px rgba(0,0,0,.75)}
+  .logo-text span{display:block;font-size:clamp(18px,3vw,30px);letter-spacing:1.2px;margin-bottom:4px;
+    background:linear-gradient(180deg,#fff1cc,#e8c278 60%,#b8862e);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .logo-text b{display:block;font-weight:400;font-size:clamp(34px,6.2vw,62px);letter-spacing:.16em;text-transform:uppercase;padding-left:.16em;
+    background:linear-gradient(105deg,transparent 42%,rgba(255,250,228,.95) 50%,transparent 58%),
+               linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
     background-size:260% 100%,100% 100%;background-repeat:no-repeat;
     -webkit-background-clip:text;background-clip:text;color:transparent;
     animation:shine 6.5s ease-in-out infinite,glow 6.5s ease-in-out infinite}
+  .banner.has-bg .logo-text b{padding-left:0}
   @keyframes shine{0%{background-position:170% 0,0 0}55%,100%{background-position:-70% 0,0 0}}
-  @keyframes glow{0%,100%{filter:drop-shadow(0 0 10px rgba(255,190,90,.18))}
-    30%{filter:drop-shadow(0 0 22px rgba(255,205,120,.45))}}
-  .fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  @media (prefers-reduced-motion:reduce){.logo-text b{animation:none}}
-  .hero .fade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 66%,rgba(8,11,17,.78) 88%,var(--bg) 100%)}
-  .hero .inner{position:relative;padding:28px;display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap}
-  .title h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(26px,4.4vw,46px);line-height:1.05;
-    letter-spacing:.5px}
-  .title h1 b{display:block;font-weight:400;
-    background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
-    -webkit-background-clip:text;background-clip:text;color:transparent}
-  .title p{color:var(--muted);margin-top:8px;max-width:46ch}
-  .cta{display:flex;align-items:center;gap:16px;margin-left:auto}
-  .status-txt{color:var(--muted);font-size:12.5px;text-align:right;max-width:22ch;margin-left:auto}
-  .status-txt.warn{color:#ff9b8a}
-  .status-col{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
-  .have-it{background:none;border:0;padding:0;color:var(--blue-hi);font:inherit;font-size:12.5px;cursor:pointer;
-    text-decoration:underline;text-underline-offset:3px}
-  .have-it:hover{color:#9fd3ff}
+  @keyframes glow{0%,100%{filter:drop-shadow(0 0 8px rgba(255,190,90,.18))}30%{filter:drop-shadow(0 0 20px rgba(255,205,120,.45))}}
+  .banner-foot{position:absolute;left:14px;bottom:12px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11.5px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--off)}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px rgba(81,208,138,.7)}
 
-  /* installation progress */
-  .prog{width:min(560px,52vw);background:rgba(20,27,40,.82);border:1px solid var(--line);border-radius:12px;
-    padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-  .prog-head{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--text)}
+  /* ---------- right: panel ---------- */
+  .panel{width:250px;flex:none;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;padding:16px 18px 12px}
+  .head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+  .head .logo{width:34px;height:34px;flex:none;filter:drop-shadow(0 0 6px rgba(224,169,58,.3))}
+  .head b{display:block;font-size:14px;letter-spacing:.2px}
+  .head small{color:var(--dim);font-size:11px}
+
+  .account{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+  .acc-label{color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px}
+  .acc-row{display:flex;align-items:center;gap:8px;min-height:26px}
+  #accName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .account.signed #accName{color:#9fe3b8}
+  .account.signed #accName::before{content:"✓ ";color:var(--ok)}
+  .signin{padding:5px 12px;border-radius:7px;border:1px solid var(--blue-lo);background:rgba(28,155,255,.12);color:var(--blue-hi);
+    cursor:pointer;font:inherit;font-weight:600;font-size:12px}
+  .signin:hover{background:rgba(28,155,255,.22)}
+  .account.signed .signin{display:none}
+
+
+  .grow{flex:1}
+  .play{width:100%;height:46px;border:0;border-radius:9px;cursor:pointer;font:inherit;font-size:16px;font-weight:800;letter-spacing:1.2px;
+    text-transform:uppercase;color:#04121f;background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
+    box-shadow:0 8px 22px rgba(28,155,255,.3),0 1px 0 rgba(255,255,255,.4) inset;transition:filter .12s,transform .12s}
+  .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
+  .play.install{background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);color:#1b1206;box-shadow:0 8px 22px rgba(224,169,58,.28)}
+  .play.busy{background:linear-gradient(180deg,#36414f,#222b38);color:var(--muted);box-shadow:none;cursor:default;transform:none}
+  .status-txt{color:var(--muted);font-size:11.5px;text-align:center;margin-top:7px;min-height:17px}
+  .status-txt.warn{color:#ff9b8a}
+  .have-it{background:none;border:0;color:var(--blue-hi);font:inherit;font-size:11.5px;cursor:pointer;text-decoration:underline;
+    text-underline-offset:3px;margin:2px auto 0;display:block}
+
+  .prog{margin-bottom:10px}
+  .prog-head{display:flex;align-items:center;gap:8px;font-size:12px}
   .prog-head #progTxt{flex:1;min-width:0}
-  .prog-time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:12.5px}
-  .prog-pct{color:var(--gold-hi);font-weight:700;font-variant-numeric:tabular-nums;font-size:12.5px}
-  .spin{width:16px;height:16px;border-radius:50%;flex:none;border:2px solid rgba(224,169,58,.25);
-    border-top-color:var(--gold);animation:spin .9s linear infinite}
+  .prog-pct{color:var(--gold-hi);font-weight:700;font-variant-numeric:tabular-nums}
+  .prog-time{color:var(--muted);font-variant-numeric:tabular-nums}
+  .spin{width:13px;height:13px;border-radius:50%;flex:none;border:2px solid rgba(224,169,58,.25);border-top-color:var(--gold);animation:spin .9s linear infinite}
   @keyframes spin{to{transform:rotate(360deg)}}
-  .bar-track{position:relative;height:6px;border-radius:999px;background:#0b1019;margin-top:11px;overflow:hidden;
-    border:1px solid #1f2838}
-  .bar-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
-    background:linear-gradient(90deg,var(--gold),var(--gold-hi));transition:width .8s ease}
+  .bar-track{position:relative;height:5px;border-radius:999px;background:#0b1019;margin-top:8px;overflow:hidden;border:1px solid #1f2838}
+  .bar-fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;background:linear-gradient(90deg,var(--gold),var(--gold-hi));transition:width .8s ease}
   .bar-track.indet .bar-fill{width:32%;animation:indet 1.6s ease-in-out infinite;transition:none}
   @keyframes indet{0%{left:-32%}100%{left:100%}}
-  .prog-hint{color:var(--muted);font-size:12px;margin-top:9px}
 
-  .play{--c:var(--blue);min-width:190px;padding:0 30px;height:58px;border:0;border-radius:10px;cursor:pointer;
-    font-size:19px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#04121f;
-    background:linear-gradient(180deg,var(--blue-hi),var(--blue) 55%,var(--blue-lo));
-    box-shadow:0 10px 26px rgba(28,155,255,.35),0 1px 0 rgba(255,255,255,.4) inset;transition:.12s}
-  .play:hover{filter:brightness(1.08);transform:translateY(-1px)}
-  .play:active{transform:translateY(0)}
-  .play.install{background:linear-gradient(180deg,var(--gold-hi),var(--gold) 55%,#9a6a1c);
-    box-shadow:0 10px 26px rgba(224,169,58,.3),0 1px 0 rgba(255,255,255,.4) inset;color:#1b1206}
-  .play.busy{background:linear-gradient(180deg,#36414f,#222b38);color:var(--muted);
-    box-shadow:none;cursor:default}
-  .play:disabled{cursor:default;filter:saturate(.4) brightness(.8)}
+  .icons{display:flex;justify-content:center;gap:8px;margin-top:12px;padding-top:11px;border-top:1px solid var(--line)}
+  .ico{width:36px;height:32px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--muted);cursor:pointer;
+    display:grid;place-items:center}
+  .ico:hover{color:var(--text);border-color:#36506f}
+  .ico svg{width:17px;height:17px}
 
-  /* ---- action bar ---- */
-  .bar{display:flex;align-items:center;gap:10px;padding:14px 22px;border-top:1px solid var(--line);
-    background:rgba(10,13,20,.72);flex-wrap:wrap}
-  .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:8px;border:1px solid var(--line);
-    background:var(--panel);color:var(--text);cursor:pointer;font-size:13px}
-  .btn:hover{border-color:#36506f;background:var(--panel2)}
-  .btn svg{width:16px;height:16px;opacity:.85}
-  .bar .grow{flex:1}
-  .toggle{display:inline-flex;align-items:center;gap:9px;color:var(--muted);font-size:12.5px;cursor:pointer}
-  .sw{width:38px;height:22px;border-radius:999px;background:#2a3446;position:relative;transition:.15s;border:1px solid var(--line)}
-  .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
-    background:#8893a6;transition:.15s}
-  .toggle.on .sw{background:linear-gradient(180deg,var(--blue),var(--blue-lo));border-color:var(--blue-lo)}
-  .toggle.on .sw::after{left:18px;background:#eaf5ff}
-  .toggle.on{color:var(--text)}
-
-  .verlbl{color:var(--dim);font-size:11px;align-self:center;letter-spacing:.5px}
-  .hint{color:var(--muted);font-size:12px}
-  dialog{margin:auto;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:14px;
-    padding:0;max-width:440px;width:92%}
-  dialog::backdrop{background:rgba(4,7,12,.6)}
-  .dlg{padding:22px 24px}
-  .dlg h3{font-family:Georgia,serif;color:var(--gold-hi);margin-bottom:10px}
-  .dlg p{color:var(--muted);margin-bottom:10px}
-  .set-list{display:flex;flex-direction:column;gap:8px;margin-top:4px}
-  .set-item{text-align:left;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);
-    color:var(--text);cursor:pointer;font:inherit}
-  .set-item:hover{border-color:#36506f;background:#1e2738}
-  .set-item b{display:block;font-size:13.5px;margin-bottom:2px}
-  .set-item span{color:var(--muted);font-size:12px}
-  .set-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2)}
-  .set-row .txt{flex:1}.set-row .txt b{display:block;font-size:13.5px}.set-row .txt span{color:var(--muted);font-size:12px}
-  .set-row .sw{flex:none}
-  .dlg .row{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+  /* ---------- dialogs ---------- */
+  dialog{margin:auto;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:12px;padding:0;max-width:420px;width:92%}
+  dialog::backdrop{background:rgba(4,7,12,.65)}
+  .dlg{padding:14px 16px}
+  .dlg h3{font-family:Georgia,serif;color:var(--gold-hi);margin-bottom:8px;font-weight:400;font-size:18px}
+  .dlg p{color:var(--muted);margin-bottom:8px}
+  .dlg .row{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+  .btn{padding:6px 14px;border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;font:inherit}
+  .btn:hover{border-color:#36506f}
+  .set-list{display:flex;flex-direction:column;gap:5px;max-height:calc(100vh - 110px);overflow:auto;outline:none}
+  .set-item{text-align:left;padding:7px 11px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;font:inherit}
+  .set-item:hover{border-color:#36506f;background:#1d2636}
+  .set-item b{display:block;font-size:12.5px;margin-bottom:1px}
+  .set-item span{color:var(--muted);font-size:11.5px}
 </style>
 </head>
 <body>
-<div class="app">
-  <!-- left rail -->
-  <nav class="rail">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="logo" aria-hidden="true">
+<div class="win">
+  <section class="banner" id="banner">
+    <div class="bg" id="bg"></div>
+    <div class="bg-shade"></div>
+    <canvas class="fx" id="fx"></canvas>
+    <div class="art">
+      <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
+      <div class="logo-text" id="logoText" hidden><span>World of Warcraft</span><b>Forever</b></div>
+    </div>
+    <div class="banner-foot"><span class="dot" id="bnetDot"></span><span id="bnetTxt">Battle.net offline</span></div>
+  </section>
+
+  <aside class="panel">
+    <div class="head">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="logo" aria-hidden="true">
   <defs>
     <linearGradient id="rBronze" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#f6dc9a"/><stop offset=".35" stop-color="#c9933a"/>
@@ -1603,79 +1565,39 @@ __WOWUI_PY__
   <circle cx="128" cy="107" r="10.5" fill="url(#rGem)" stroke="#f6dc9a" stroke-width="2.2"/>
   <circle cx="124.5" cy="103.5" r="3" fill="#ffffff" opacity=".85"/>
 </svg>
-    <div class="tiles">
-      <div class="tile active" title="WoW Forever">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l2.2 4.6L19 8.3l-3.5 3.4.8 4.9L12 14.9 7.7 16.6l.8-4.9L5 8.3l4.8-.7z"/></svg>
-      </div>
-    </div>
-    <div class="spacer"></div>
-    <div class="gear" id="gear" title="Settings">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-    </div>
-  </nav>
-
-  <!-- main -->
-  <section class="main">
-    <header class="topbar">
-      <div class="brand">WoW Forever <span>Launcher</span></div>
-      <span class="verlbl" id="ver"></span>
-      <div class="grow"></div>
-      <div class="pill"><span class="dot" id="bnetDot"></span><span id="bnetTxt">Battle.net offline</span></div>
-      <button class="signin" id="signinBtn">Sign in</button>
-    </header>
-
-    <div class="hero">
-      <div class="bg" id="bg"></div>
-      <div class="bg-shade"></div>
-      <canvas class="fx" id="fx"></canvas>
-      <div class="art">
-        <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
-        <div class="logo-text" id="logoText" hidden>
-          <span>World of Warcraft</span><b>Forever</b>
-        </div>
-      </div>
-      <div class="fade"></div>
-      <div class="inner">
-        <div class="title">
-          <p id="tagline">Azeroth, the old-school way. Click Play — Battle.net updates and launches the game for you.</p>
-          <div class="prog" id="prog" hidden>
-            <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span>
-              <span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
-            <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
-            <div class="prog-hint">The first setup can take several minutes. You can keep using your computer — this window updates by itself.</div>
-          </div>
-        </div>
-        <div class="cta">
-          <div class="status-col">
-            <div class="status-txt" id="statusTxt">Checking…</div>
-            <button class="have-it" id="haveIt" hidden>Already have it? Choose its folder</button>
-          </div>
-          <button class="play busy" id="playBtn" disabled>…</button>
-        </div>
-      </div>
+      <div><b>WoW Forever</b><small id="ver">Launcher</small></div>
     </div>
 
-    <footer class="bar">
-      <button class="btn" id="bnetBtn" title="Open the Battle.net window">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg>Battle.net</button>
-      <button class="btn" id="addonsBtn" title="Open the AddOns folder">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>AddOns</button>
-      <button class="btn" id="stopBtn" title="Close Battle.net and the game">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
-      <button class="btn" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</button>
-      <div class="grow"></div>
-      <label class="toggle on" id="gpuTog" title="Use the dedicated GPU"><span class="sw"></span>Dedicated GPU</label>
-      <label class="toggle on" id="optTog" title="Gaming optimizations"><span class="sw"></span>Optimized</label>
-      <label class="toggle on" id="hideTog" title="Close Battle.net once the game has started"><span class="sw"></span>Hide Battle.net</label>
-    </footer>
-  </section>
+    <div class="account" id="account">
+      <div class="acc-label">Battle.net account</div>
+      <div class="acc-row"><span id="accName">Not signed in</span><button class="signin" id="signinBtn">Sign in</button></div>
+    </div>
+
+
+    <div class="grow"></div>
+
+    <div class="prog" id="prog" hidden>
+      <div class="prog-head"><span class="spin"></span><span id="progTxt">Preparing…</span><span class="prog-pct" id="progPct"></span><span class="prog-time" id="progTime">0:00</span></div>
+      <div class="bar-track indet" id="progBar"><div class="bar-fill" id="progFill"></div></div>
+    </div>
+    <button class="play busy" id="playBtn" disabled>…</button>
+    <div class="status-txt" id="statusTxt">Checking…</div>
+    <button class="have-it" id="haveIt" hidden>Already have it? Choose its folder</button>
+
+    <div class="icons">
+      <button class="ico" id="bnetBtn" title="Open Battle.net (updates, settings)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg></button>
+      <button class="ico" id="addonsBtn" title="AddOns folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+      <button class="ico" id="stopBtn" title="Close Battle.net and the game"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg></button>
+      <button class="ico" id="gear" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+    </div>
+  </aside>
 </div>
 
 <dialog id="signDlg">
   <div class="dlg">
     <h3>Sign in through Battle.net</h3>
     <p>For your account's safety, your Blizzard password is entered in the real Battle.net window, never here.</p>
-    <p>Battle.net will open now. Sign in once and tick <b>Remember me</b> — after that, Play starts the game without asking again.</p>
+    <p>Battle.net will open now. Sign in once and tick <b>Remember me</b> — after that Battle.net stays hidden and Play starts the game directly.</p>
     <div class="row">
       <button class="btn" id="signCancel">Cancel</button>
       <button class="signin" id="signGo">Open Battle.net</button>
@@ -1687,18 +1609,9 @@ __WOWUI_PY__
   <div class="dlg">
     <h3>Settings</h3>
     <div class="set-list">
-      <label class="set-row toggle" id="closeTog"><span class="sw"></span>
-        <span class="txt"><b>Hide the launcher when the game starts</b><span>The window closes by itself once WoW Forever is running.</span></span></label>
-      <button class="set-item" id="setUse"><b>Use an existing Battle.net or game folder…</b>
-        <span>Already have Battle.net or WoW Forever on another drive? Pick its folder — nothing is downloaded again.</span></button>
-      <button class="set-item" id="setUpdate"><b>Update the launcher</b>
-        <span>Get the newest version from GitHub.</span></button>
-      <button class="set-item" id="setBg"><b>Choose a background image…</b>
-        <span>Use your own picture behind the launcher. It stays on your computer.</span></button>
-      <button class="set-item" id="setBgReset"><b>Remove the background image</b>
-        <span>Back to the plain dark look.</span></button>
-      <button class="set-item" id="setLog"><b>Open the log</b>
-        <span>Details for troubleshooting.</span></button>
+      <button class="set-item" id="setUse" title="Already have Battle.net or WoW Forever, also on another drive? Pick its folder."><b>Use an existing Battle.net / game folder…</b></button>
+      <button class="set-item" id="setUpdate" title="Get the newest version from GitHub."><b>Update the launcher</b></button>
+      <button class="set-item" id="setLog" title="Details for troubleshooting."><b>Open the log</b></button>
     </div>
     <div class="row"><button class="btn" id="setClose">Close</button></div>
   </div>
@@ -1712,8 +1625,6 @@ let st = {};
 let busy = false;
 let installAsked = 0;    // time the user asked for an installation (until the installer reports in)
 let closing = false;
-let closeOnPlay = true;  // hide the window once the game is running
-try { closeOnPlay = localStorage.getItem("closeOnPlay") !== "0"; } catch (e) {}
 let clockSkew = 0;       // server clock minus browser clock
 
 // Show the game logo the user dropped in; fall back to the styled name.
@@ -1727,23 +1638,19 @@ async function api(path, method = "POST") {
   } catch (e) { return null; }
 }
 
-function setToggle(el, on) { el.classList.toggle("on", !!on); }
-
 function render() {
-  const online = !!st.bnet;
-  $("bnetDot").classList.toggle("on", online);
-  $("bnetTxt").textContent = online ? "Battle.net running" : "Battle.net offline";
-  $("ver").textContent = st.version ? "v" + st.version : "";
-  setToggle($("gpuTog"), st.gpu_mode !== "off");
-  setToggle($("optTog"), st.optimize !== "off");
-  setToggle($("hideTog"), st.hide_bnet !== "off");
+  $("bnetDot").classList.toggle("on", !!st.bnet);
+  $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
+  $("ver").textContent = st.version ? "Launcher v" + st.version : "Launcher";
+  $("account").classList.toggle("signed", !!st.account);
+  $("accName").textContent = st.account || (st.installed === false ? "Set up first" : "Not signed in");
 
   const btn = $("playBtn"), txt = $("statusTxt");
   btn.className = "play"; btn.disabled = false; txt.classList.remove("warn");
   $("haveIt").hidden = !(st.installed === false || (st.installed && !st.game_installed && !st.game));
   const waitingForInstaller = !st.installing && installAsked && Date.now() - installAsked < 30000;
   const showProg = !!st.installing || waitingForInstaller;
-  $("prog").hidden = !showProg; $("tagline").hidden = showProg;
+  $("prog").hidden = !showProg;
   if (showProg) {
     $("progTxt").textContent = st.installing ? (st.progress || "Installing…") : "Starting the installation…";
     const pct = st.installing ? st.progress_pct : -1;
@@ -1753,17 +1660,16 @@ function render() {
     tick();
     btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Installing…";
     $("haveIt").hidden = true;
-    txt.textContent = "Please wait…";
+    txt.textContent = "The first setup can take a few minutes.";
     return;
   }
   if (st.installed === false) {
     const needsBnet = (st.missing || "").indexOf("battlenet") >= 0;
     btn.classList.add("install");
     btn.textContent = needsBnet ? "Install" : "Finish setup";
-    txt.textContent = needsBnet ? "First run — set up Battle.net and the game."
-                                : "Battle.net found — one click to finish the setup.";
+    txt.textContent = needsBnet ? "First run — sets up Battle.net." : "Battle.net found — one click to finish.";
   } else if (st.game) {
-    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing…";
+    btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Playing";
     txt.textContent = "WoW Forever is running.";
   } else if (st.play === "failed" || st.play === "info") {
     busy = false;
@@ -1792,13 +1698,13 @@ function tick() {   // elapsed time of the current step
 function closeLauncher() {
   if (closing) return;
   closing = true;
-  const txt = $("statusTxt"); if (txt) txt.textContent = "WoW Forever is running — closing…";
+  $("statusTxt").textContent = "WoW Forever is running — closing…";
   try { navigator.sendBeacon("/api/quit?t=" + encodeURIComponent(T)); } catch (e) {}
   setTimeout(() => {
     window.close();
     // Some browsers refuse window.close() for a normal tab: show a clear message instead.
     setTimeout(() => { document.body.innerHTML =
-      '<div style="height:100vh;display:grid;place-items:center;color:#8c97ab;font:16px system-ui;text-align:center">'
+      '<div style="height:100vh;display:grid;place-items:center;color:#8c97ab;font:15px system-ui;text-align:center">'
       + 'WoW Forever is running.<br>You can close this window.</div>'; }, 500);
   }, 1300);
 }
@@ -1808,7 +1714,7 @@ async function refresh() {
   if (s) {
     st = s;
     if (st.now) clockSkew = st.now * 1000 - Date.now();
-    if (st.game && closeOnPlay) { render(); closeLauncher(); return; }
+    if (st.game) { render(); closeLauncher(); return; }
     if (st.game) busy = false;
     if (st.installing) installAsked = 0;
     if (st.installed && !st.installing) busy = false;
@@ -1826,37 +1732,27 @@ $("playBtn").onclick = async () => {
   busy = true; st.play = ""; render(); await api("play"); setTimeout(refresh, 1500);
 };
 $("signinBtn").onclick = () => openSign();
-$("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("signin"); };
+$("bnetBtn").onclick = () => { if (st.installed === false) askInstall(); api("bnet"); };
 $("addonsBtn").onclick = () => api("addons");
 $("stopBtn").onclick = async () => { busy = false; await api("stop"); setTimeout(refresh, 800); };
-$("gpuTog").onclick = async () => { const on = !$("gpuTog").classList.contains("on"); setToggle($("gpuTog"), on); await api("gpu?mode=" + (on ? "on" : "off")); };
-$("hideTog").onclick = async () => { const on = !$("hideTog").classList.contains("on"); setToggle($("hideTog"), on); await api("hidebnet?mode=" + (on ? "on" : "off")); };
-$("optTog").onclick = async () => { const on = !$("optTog").classList.contains("on"); setToggle($("optTog"), on); await api("optimize?mode=" + (on ? "on" : "off")); };
 
 const dlg = $("signDlg");
 function openSign() { if (typeof dlg.showModal === "function") dlg.showModal(); else api("signin"); }
 $("signCancel").onclick = () => dlg.close();
 $("signGo").onclick = () => { dlg.close(); if (st.installed === false) askInstall(); api("signin"); };
 const setDlg = $("setDlg");
-setToggle($("closeTog"), closeOnPlay);
-$("closeTog").onclick = (e) => { e.preventDefault(); closeOnPlay = !closeOnPlay; setToggle($("closeTog"), closeOnPlay);
-  try { localStorage.setItem("closeOnPlay", closeOnPlay ? "1" : "0"); } catch (e) {} };
-function openSettings() { if (typeof setDlg.showModal === "function") setDlg.showModal(); }
-$("gear").onclick = openSettings;
-$("settingsBtn").onclick = openSettings;
+$("gear").onclick = () => { if (typeof setDlg.showModal === "function") setDlg.showModal(); };
 $("haveIt").onclick = () => api("use");
 $("setClose").onclick = () => setDlg.close();
 $("setUse").onclick = () => { setDlg.close(); api("use"); };
 $("setUpdate").onclick = () => { setDlg.close(); api("update"); };
 $("setLog").onclick = () => { setDlg.close(); api("log"); };
-$("setBg").onclick = async () => { setDlg.close(); await api("background"); setTimeout(loadBackground, 600); };
-$("setBgReset").onclick = async () => { setDlg.close(); await api("background_reset"); setTimeout(loadBackground, 600); };
 
 // Background picture the user chose (served from their own computer).
 function loadBackground() {
   const img = new Image(), url = "/background?v=" + Date.now();
-  img.onload = () => { $("bg").style.backgroundImage = "url('" + url + "')"; $("bg").parentElement.classList.add("has-bg"); };
-  img.onerror = () => { $("bg").style.backgroundImage = ""; $("bg").parentElement.classList.remove("has-bg"); };
+  img.onload = () => { $("bg").style.backgroundImage = "url('" + url + "')"; $("banner").classList.add("has-bg"); };
+  img.onerror = () => { $("bg").style.backgroundImage = ""; $("banner").classList.remove("has-bg"); };
   img.src = url;
 }
 loadBackground();
@@ -1866,21 +1762,20 @@ window.addEventListener("pagehide", () => {
   try { navigator.sendBeacon("/api/quit?t=" + encodeURIComponent(T)); } catch (e) {}
 });
 
-// A wide (landscape) window, centred – in case the browser ignored --window-size.
+// A small landscape window, centred – in case the browser ignored --window-size.
 (function () {
   try {
-    const W = Math.min(1200, screen.availWidth - 40), H = Math.min(720, screen.availHeight - 40);
-    if (window.outerWidth < W - 40 || window.outerHeight > window.outerWidth * 0.8) {
+    const W = Math.min(680, screen.availWidth - 40), H = Math.min(360, screen.availHeight - 40);
+    if (Math.abs(window.outerWidth - W) > 60 || window.outerHeight > window.outerWidth * 0.8) {
       window.resizeTo(W, H);
       window.moveTo(Math.round((screen.availWidth - W) / 2), Math.round((screen.availHeight - H) / 2));
     }
   } catch (e) {}
 })();
 
-// Floating embers and arcane motes behind the title (light on CPU, ~30 fps).
+// Floating embers and arcane motes behind the title – always gently moving (~30 fps).
 (function particles() {
   const c = $("fx"), ctx = c.getContext("2d");
-  const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   let w = 0, h = 0, dpr = 1, parts = [], last = 0;
   function sprite(rgb) {            // a soft glow drawn once, then reused
     const s = document.createElement("canvas"); s.width = s.height = 64;
@@ -1891,7 +1786,7 @@ window.addEventListener("pagehide", () => {
   const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255");
   function spawn(p, fresh) {
     p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
-    p.r = 0.6 + Math.random() * 1.9; p.vy = 0.12 + Math.random() * 0.42; p.sway = Math.random() * 6.28;
+    p.r = 0.6 + Math.random() * 1.8; p.vy = 0.12 + Math.random() * 0.4; p.sway = Math.random() * 6.28;
     p.blue = Math.random() < 0.22; p.tw = Math.random() * 6.28; p.a = 0.25 + Math.random() * 0.55;
     return p;
   }
@@ -1899,7 +1794,7 @@ window.addEventListener("pagehide", () => {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     w = c.clientWidth; h = c.clientHeight; c.width = w * dpr; c.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(110, w * h / 9000));
+    const n = Math.round(Math.min(90, w * h / 5500));
     while (parts.length < n) parts.push(spawn({}, true));
     parts.length = n;
   }
@@ -1910,7 +1805,7 @@ window.addEventListener("pagehide", () => {
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "lighter";
     for (const p of parts) {
-      if (!still) { p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt; }
+      p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt;
       if (p.y < -10) spawn(p, false);
       const fade = Math.max(0, Math.min(1, p.y / (h * 0.35))) * (0.6 + 0.4 * Math.sin(p.tw));
       const size = p.r * 10;
@@ -1937,6 +1832,8 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
     [[ -n "$(find_game_dir)" ]] && gi=true
     printf -v now '%(%s)T' -1
     local missing; missing="$(missing_parts)"
+    local account=""; [[ "$installed" == true ]] && account="$(mask_account "$(bnet_account)")"
+    account="${account//\"/}"
     local pstate="" pmsg="" pts=0
     if [[ -f "$BASE/play.state" ]]; then
         IFS=$'\t' read -r pstate pts pmsg <"$BASE/play.state"
@@ -1963,8 +1860,8 @@ do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s:
             progress_clear   # left over from an interrupted installation
         fi
     fi
-    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","missing":"%s","play":"%s","play_msg":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
-        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$missing" "$pstate" "$pmsg" "$VERSION" \
+    printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"missing":"%s","account":"%s","play":"%s","play_msg":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
+        "$installed" "$P_BNET" "$gi" "$P_GAME" "$missing" "$account" "$pstate" "$pmsg" "$VERSION" \
         "$installing" "$ptext" "$ppct" "$psince" "$now"
 }
 
@@ -2059,7 +1956,7 @@ launch_app() {   # launch_app URL browser-command… – app window in its own s
     local prof="$BASE/browser"
     [[ "$1" == flatpak ]] && prof="$HOME/.var/app/$3/data/wowforever-launcher"
     mkdir -p "$prof"; reset_placement "$prof"
-    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=1200,720 \
+    try_launch "$@" --app="$url" --user-data-dir="$prof" --window-size=680,360 --class=wowforever-launcher \
                --no-first-run --no-default-browser-check
 }
 
@@ -2087,6 +1984,7 @@ open_window() {   # open $1 as a wide app window (no tabs or address bar) when p
 do_ui() {   # start the local server and open the launcher window
     has python3 || fail "python3 is required for the launcher window."
     install_self
+    write_icon; write_desktop   # (re)add the menu shortcut and icon every time
     write_ui
     rotate_log
     local urlf; new_tmp; urlf="$NEW_TMP/url"
@@ -2248,9 +2146,8 @@ case "${1:-ui}" in
     logo)      shift; do_logo "$@" ;;
     use)       shift; do_use "$@" ;;
     background|bg) shift; do_background "$@" ;;
-    hidebnet)  shift; do_hidebnet "$@" ;;
     play)      do_play ;;
-    bnet)      do_bnet ;;
+    bnet)      shift; do_bnet "$@" ;;
     addons)    do_addons ;;
     stop)      do_stop ;;
     install)   do_install ;;

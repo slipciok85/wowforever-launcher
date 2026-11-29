@@ -23,15 +23,14 @@ last_seen = time.monotonic()
 # passed to the shell, so the API cannot be used to run arbitrary commands.
 ACTIONS = {
     "play":    ["play"],
-    "signin":  ["bnet"],
+    "signin":  ["bnet", "--signin"],
+    "bnet":    ["bnet"],
     "stop":    ["stop"],
     "addons":  ["addons"],
     "update":  ["update"],
     "install": ["install"],
     "use":     ["use"],
     "log":     ["log"],
-    "background":       ["background"],
-    "background_reset": ["background", "--remove"],
 }
 
 
@@ -132,12 +131,6 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._auth(q):
             return self._send(403, "forbidden")
         name = u.path[5:] if u.path.startswith("/api/") else ""
-        if name in ("gpu", "optimize", "hidebnet"):
-            mode = q.get("mode", [""])[0]
-            if mode not in ("on", "off"):
-                return self._send(400, "bad mode")
-            spawn([name, mode])
-            return self._send(200, '{"ok":true}', "application/json")
         if name == "quit":
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return self._send(200, "bye")
