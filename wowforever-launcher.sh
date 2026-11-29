@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.8"
+VERSION="1.6.9"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -601,6 +601,49 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
+game_exe() {   # the WoW Forever client .exe in the game folder (largest Wow*.exe)
+    local d f best="" size max=0
+    d="$(find_game_dir)" || return 1
+    shopt -s nullglob nocaseglob
+    for f in "$d"/wow*.exe; do
+        case "${f##*/}" in *[Ll]auncher*|*[Ee]rror*|*[Cc]rash*) continue ;; esac
+        size="$(stat -c %s "$f" 2>/dev/null || echo 0)"
+        (( size > max )) && { max="$size"; best="$f"; }
+    done
+    shopt -u nullglob nocaseglob
+    [[ -n "$best" ]] && printf '%s' "$best"
+}
+
+game_uid() {   # Battle.net product id of the game folder (e.g. from .flavor.info)
+    local d; d="$(find_game_dir)" || return 1
+    [[ -f "$d/.flavor.info" ]] && sed -n '2{s/[[:space:]]//g;p}' "$d/.flavor.info"
+}
+
+start_game_direct() {   # start the client ourselves; it signs in through the running Battle.net
+    local exe uid; exe="$(game_exe)" || return 1
+    [[ -n "$exe" ]] || return 1
+    uid="$(game_uid)"
+    log "play: starting the game client directly: ${exe##*/} (uid: ${uid:-?})"
+    local -a args=(-launcherlogin)
+    [[ -n "$uid" ]] && args+=(-uid "$uid")
+    RUN_WRAP=${1:-1} GPU_NO_WRAP=${2:-0} run_win "$exe" "${args[@]}" &
+    disown 2>/dev/null
+}
+
+do_direct() {   # wowforever direct – start the game client directly (Battle.net must run, signed in)
+    load_conf
+    ready || { echo "Not set up yet – run: wowforever install"; return 1; }
+    bnet_running || { echo "Battle.net is not running – starting it hidden first…"
+                      RUN_WRAP=0 run_win "$BNET_EXE" --autostarted & disown 2>/dev/null; sleep 20; }
+    local exe; exe="$(game_exe)"
+    [[ -n "$exe" ]] || { echo "WoW Forever client not found (folder: $(find_game_dir || echo '?'))"; return 1; }
+    echo "Client: $exe"
+    echo "Product: $(game_uid || true)"
+    start_game_direct
+    for ((i = 0; i < 30; i++)); do game_running && { echo "The game is running."; return 0; }; sleep 2; done
+    echo "The game did not appear within 60 s – see: wowforever log"
+}
+
 bnet_cfg_dir() {   # Battle.net's settings folder inside the prefix (prints it)
     local d
     for d in "$PREFIX"/drive_c/users/*/AppData/Roaming/Battle.net; do
@@ -711,7 +754,7 @@ do_play() {
     #  - running, no game -> send the launch request again every 40 s
     #  - only after that  -> show its window (sign-in expired, a question…)
     local wrap=1 nowrap=0; [[ $attempt == plain ]] && { wrap=0; nowrap=1; }
-    local restarts=0 asks=0 shown=0 gone=0 since=0
+    local restarts=0 asks=0 shown=0 gone=0 since=0 direct=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
         sleep 2; (( since += 2 ))
@@ -729,7 +772,13 @@ do_play() {
             continue
         fi
         gone=0
-        if (( since >= 40 && asks < 2 && ! shown )); then
+        # Battle.net is up but did not start the game (it often just opens the
+        # game page): start the client ourselves – it signs in through Battle.net.
+        if (( since >= 20 && ! direct && ! shown )); then
+            direct=1; since=0
+            play_state starting "Starting the game…"
+            start_game_direct "$wrap" "$nowrap" || log "play: game client not found for a direct start"
+        elif (( since >= 40 && asks < 2 && ! shown )); then
             (( asks++ )); since=0
             log "play: no game yet – asking Battle.net again (hidden, try $asks)"
             play_state starting "Asking Battle.net to start the game…"
@@ -1204,6 +1253,7 @@ $APP $VERSION
   wowforever use [folder] Use an existing Battle.net or game folder (also on other drives)
   wowforever background [image|--remove]   Your own background picture for the window
   wowforever play         Start WoW Forever right away
+  wowforever direct       Start the game client directly (Battle.net running and signed in)
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
   wowforever stop         Close Battle.net and the game
@@ -2104,6 +2154,7 @@ case "${1:-ui}" in
     use)       shift; do_use "$@" ;;
     background|bg) shift; do_background "$@" ;;
     play)      do_play ;;
+    direct)    load_conf; do_direct ;;
     bnet)      shift; do_bnet "$@" ;;
     addons)    do_addons ;;
     stop)      do_stop ;;

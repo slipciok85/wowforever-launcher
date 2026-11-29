@@ -75,6 +75,7 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever background [img\|--remove]` | Your own background picture for the window |
 | `wowforever logo <img>` | Show your own game logo in the window (png/jpg/webp/svg) |
 | `wowforever play` | Start WoW Forever right away |
+| `wowforever direct` | Start the game client directly while Battle.net runs (if Battle.net only opens the game page) |
 | `wowforever bnet` | Open Battle.net (sign-in, updates, settings) |
 | `wowforever addons` | Open the `Interface/AddOns` folder |
 | `wowforever stop` | Close Battle.net and the game |
