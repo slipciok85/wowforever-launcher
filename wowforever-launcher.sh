@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.0"
+VERSION="1.6.1"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1406,6 +1406,9 @@ __WOWUI_PY__
     -webkit-background-clip:text;background-clip:text;color:transparent;
     animation:shine 6.5s ease-in-out infinite,glow 6.5s ease-in-out infinite}
   .banner.has-bg .logo-text b{padding-left:0}
+  .logo-text i{display:block;font-style:normal;font-size:clamp(11px,1.7vw,15px);letter-spacing:.55em;padding-left:.55em;text-transform:uppercase;
+    color:#c9a45e;margin-top:10px;opacity:.9}
+  .banner.has-bg .logo-text i{padding-left:0}
   @keyframes shine{0%{background-position:170% 0,0 0}55%,100%{background-position:-70% 0,0 0}}
   @keyframes glow{0%,100%{filter:drop-shadow(0 0 8px rgba(255,190,90,.18))}30%{filter:drop-shadow(0 0 20px rgba(255,205,120,.45))}}
   .banner-foot{position:absolute;left:14px;bottom:12px;display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11.5px}
@@ -1485,7 +1488,7 @@ __WOWUI_PY__
     <canvas class="fx" id="fx"></canvas>
     <div class="art">
       <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
-      <div class="logo-text" id="logoText" hidden><span>World of Warcraft</span><b>Forever</b></div>
+      <div class="logo-text" id="logoText" hidden><span>World of Warcraft</span><b>Forever</b><i>Launcher</i></div>
     </div>
     <div class="banner-foot"><span class="dot" id="bnetDot"></span><span id="bnetTxt">Battle.net offline</span></div>
   </section>
