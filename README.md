@@ -26,9 +26,9 @@
 - **Your own game logo**: By default the window shows the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. Any Proton already on your system is used first – GE-Proton, builds from ProtonPlus/ProtonUp-Qt, or Steam's own Proton (also on other drives) – so usually nothing has to be downloaded.
 - **Reuses an existing Battle.net and game**: Already have Battle.net from Lutris, Steam, Bottles, Heroic or Faugus – also on another drive? The launcher finds it and asks whether to use it, so nothing is downloaded again. You can also pick the folder yourself: ⚙ Settings → *Use an existing Battle.net or game folder*, or `wowforever use /path/to/folder`.
-- **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
+- **One-click play**: The **WoW Forever** shortcut opens the launcher; **Play** (or *Play* in the shortcut's right-click menu) starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
-- **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. The launcher stays attached while the game runs, so Steam shows the correct playing status.
+- **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. Started from Steam it skips the window and plays right away; the launcher stays attached while the game runs, so Steam shows the correct playing status.
 - **Dedicated GPU, always**: Always on. On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
 - **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Battle.net always starts hidden; its window only appears when you need to sign in. With a saved login, its "Logging in" and main windows are kept minimized while the game starts. If Battle.net closes or updates itself first, the launcher starts it again in the background; if it only opens the game page, the launcher starts the game client itself (it signs in through the running Battle.net). The launcher window closes itself once the game runs, and a spinning ring on the Play button shows when it is busy.
 - **Gaming optimizations, always on**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
@@ -49,7 +49,7 @@ On the first run, the launcher:
 
 1. Downloads umu-launcher and GE-Proton (~500 MB).
 2. Downloads the official Battle.net installer and runs it in the prefix.
-3. Adds **WoW Forever** and **WoW Forever Launcher** to your application menu.
+3. Adds **WoW Forever** to your application menu (one icon).
 
 Then in Battle.net:
 
@@ -57,7 +57,7 @@ Then in Battle.net:
 2. Pick **World of Warcraft → game version → WoW Forever**.
 3. Click **Install** and wait for the download.
 
-From now on, start the game with the **WoW Forever** shortcut.
+From now on, open **WoW Forever** from the menu and press **Play**.
 
 > The first launch can take a few minutes while Proton sets up the prefix and the Steam Runtime.
 

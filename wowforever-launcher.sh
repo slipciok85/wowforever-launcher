@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.7.1"
+VERSION="1.7.2"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1063,12 +1063,13 @@ write_icon() {
 SVG
 }
 
-write_desktop() {
+write_desktop() {   # one menu entry: "WoW Forever" (window; Play etc. in its right-click menu)
     mkdir -p "$APPS"
+    rm -f "$APPS/wowforever-play.desktop"   # older versions added a second entry
     cat >"$APPS/wowforever-launcher.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=WoW Forever Launcher
+Name=WoW Forever
 GenericName=Game launcher
 Comment=Launch World of Warcraft: Forever through Battle.net (Proton)
 Exec="$BIN" ui
@@ -1076,8 +1077,8 @@ Icon=wowforever-launcher
 Terminal=false
 Categories=Game;
 StartupWMClass=wowforever-launcher
-Keywords=wow;warcraft;forever;battle.net;
-Actions=play;bnet;addons;stop;
+Keywords=wow;warcraft;forever;battle.net;launcher;
+Actions=play;bnet;addons;
 
 [Desktop Action play]
 Name=Play
@@ -1090,21 +1091,6 @@ Exec="$BIN" bnet
 [Desktop Action addons]
 Name=AddOns folder
 Exec="$BIN" addons
-
-[Desktop Action stop]
-Name=Close Battle.net and the game
-Exec="$BIN" stop
-EOF
-    # Separate "play" entry – handy for Steam (Add a Non-Steam Game) and Gaming Mode.
-    cat >"$APPS/wowforever-play.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=WoW Forever
-Comment=Start World of Warcraft: Forever right away
-Exec="$BIN" play
-Icon=wowforever-launcher
-Terminal=false
-Categories=Game;
 EOF
     has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1
     # refresh the icon theme cache, so the menu shows the icon right away
@@ -2109,6 +2095,10 @@ open_window() {   # open $1 as a wide app window (no tabs or address bar) when p
 }
 
 do_ui() {   # start the local server and open the launcher window
+    # Started from Steam / Gaming Mode: no window there – just play.
+    if [[ -n "${SteamGameId:-}${SteamAppId:-}" || "${XDG_CURRENT_DESKTOP:-}" == gamescope ]]; then
+        do_play; return
+    fi
     has python3 || fail "python3 is required for the launcher window."
     install_self
     write_icon; write_desktop   # (re)add the menu shortcut and icon every time
