@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.6.4"
+VERSION="1.6.5"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1417,10 +1417,6 @@ __WOWUI_PY__
 
   /* ---------- right: panel ---------- */
   .panel{width:250px;flex:none;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;padding:16px 18px 12px}
-  .head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-  .head .logo{width:34px;height:34px;flex:none;filter:drop-shadow(0 0 6px rgba(224,169,58,.3))}
-  .head b{display:block;font-size:14px;letter-spacing:.2px}
-  .head small{color:var(--dim);font-size:11px}
 
   .account{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
   .acc-label{color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px}
@@ -1494,83 +1490,6 @@ __WOWUI_PY__
   </section>
 
   <aside class="panel">
-    <div class="head">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="logo" aria-hidden="true">
-  <defs>
-    <linearGradient id="rBronze" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f6dc9a"/><stop offset=".35" stop-color="#c9933a"/>
-      <stop offset=".7" stop-color="#8a5a1c"/><stop offset="1" stop-color="#4a2e0c"/>
-    </linearGradient>
-    <linearGradient id="rBronzeEdge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffefc2"/><stop offset=".5" stop-color="#a8742a"/><stop offset="1" stop-color="#3a230a"/>
-    </linearGradient>
-    <radialGradient id="rField" cx="50%" cy="35%" r="75%">
-      <stop offset="0" stop-color="#2f5e8f"/><stop offset=".55" stop-color="#173456"/><stop offset="1" stop-color="#0a1626"/>
-    </radialGradient>
-    <linearGradient id="rBlade" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#8d9bb0"/><stop offset=".45" stop-color="#f4f8ff"/>
-      <stop offset=".55" stop-color="#c9d3e2"/><stop offset="1" stop-color="#5d6a80"/>
-    </linearGradient>
-    <radialGradient id="rGem" cx="40%" cy="35%" r="65%">
-      <stop offset="0" stop-color="#e6fbff"/><stop offset=".35" stop-color="#5fd4ff"/>
-      <stop offset=".8" stop-color="#1679c9"/><stop offset="1" stop-color="#0b3c6e"/>
-    </radialGradient>
-    <radialGradient id="rGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0" stop-color="#5fd4ff" stop-opacity=".75"/><stop offset="1" stop-color="#5fd4ff" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-
-  <!-- feathered wings behind the shield -->
-  <g stroke="#3a230a" stroke-width="1.8" stroke-linejoin="round">
-    <g fill="url(#rBronze)">
-      <path d="M66 62 C40 52 16 58 4 80 C24 76 42 78 58 86 Z"/>
-      <path d="M62 84 C38 80 18 90 8 112 C28 104 46 104 60 108 Z"/>
-      <path d="M62 106 C42 106 26 118 20 138 C36 128 52 126 64 128 Z"/>
-      <path d="M190 62 C216 52 240 58 252 80 C232 76 214 78 198 86 Z"/>
-      <path d="M194 84 C218 80 238 90 248 112 C228 104 210 104 196 108 Z"/>
-      <path d="M194 106 C214 106 230 118 236 138 C220 128 204 126 192 128 Z"/>
-    </g>
-    <g fill="none" stroke="#ffe6a8" stroke-opacity=".5" stroke-width="1.2">
-      <path d="M58 70 C40 66 24 70 14 78"/><path d="M56 92 C40 90 26 96 18 106"/><path d="M58 114 C44 114 34 120 28 130"/>
-      <path d="M198 70 C216 66 232 70 242 78"/><path d="M200 92 C216 90 230 96 238 106"/><path d="M198 114 C212 114 222 120 228 130"/>
-    </g>
-  </g>
-
-  <!-- shield: bronze rim -->
-  <path d="M128 22 L210 48 C210 128 186 190 128 234 C70 190 46 128 46 48 Z"
-        fill="url(#rBronzeEdge)" stroke="#2a1806" stroke-width="3" stroke-linejoin="round"/>
-  <!-- shield: field -->
-  <path d="M128 38 L196 59 C195 128 175 180 128 216 C81 180 61 128 60 59 Z"
-        fill="url(#rField)" stroke="#e0b25a" stroke-width="2" stroke-opacity=".55"/>
-  <!-- rim highlight -->
-  <path d="M128 26 L206 51" stroke="#fff3cf" stroke-opacity=".7" stroke-width="2" fill="none"/>
-  <path d="M128 26 L50 51" stroke="#fff3cf" stroke-opacity=".45" stroke-width="2" fill="none"/>
-  <!-- rim rivets -->
-  <g fill="#ffe6a8" stroke="#5a3a10" stroke-width="1">
-    <circle cx="128" cy="31" r="4"/><circle cx="203" cy="55" r="3.5"/><circle cx="53" cy="55" r="3.5"/>
-    <circle cx="196" cy="118" r="3.2"/><circle cx="60" cy="118" r="3.2"/><circle cx="128" cy="225" r="3.5"/>
-  </g>
-
-  <!-- arcane glow behind crossguard -->
-  <circle cx="128" cy="108" r="40" fill="url(#rGlow)"/>
-
-  <!-- sword -->
-  <path d="M120 112 L136 112 L134 190 L128 204 L122 190 Z" fill="url(#rBlade)" stroke="#2c3442" stroke-width="1.5"/>
-  <path d="M128 114 L128 198" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2"/>
-  <!-- grip + pommel -->
-  <rect x="123" y="66" width="10" height="34" rx="3" fill="#4a2e14" stroke="#24160a" stroke-width="1.5"/>
-  <path d="M123 74 h10 M123 82 h10 M123 90 h10" stroke="#c9933a" stroke-width="1.6"/>
-  <circle cx="128" cy="60" r="8" fill="url(#rBronze)" stroke="#2a1806" stroke-width="1.5"/>
-  <!-- crossguard -->
-  <path d="M84 104 C96 98 110 100 128 100 C146 100 160 98 172 104 C164 110 150 114 128 114 C106 114 92 110 84 104 Z"
-        fill="url(#rBronze)" stroke="#2a1806" stroke-width="2" stroke-linejoin="round"/>
-  <!-- gem -->
-  <circle cx="128" cy="107" r="10.5" fill="url(#rGem)" stroke="#f6dc9a" stroke-width="2.2"/>
-  <circle cx="124.5" cy="103.5" r="3" fill="#ffffff" opacity=".85"/>
-</svg>
-      <div><b>WoW Forever</b><small id="ver">Launcher</small></div>
-    </div>
-
     <div class="account" id="account">
       <div class="acc-label">Battle.net account</div>
       <div class="acc-row"><span id="accName">Not signed in</span><button class="signin" id="signinBtn">Sign in</button></div>
@@ -1644,7 +1563,7 @@ async function api(path, method = "POST") {
 function render() {
   $("bnetDot").classList.toggle("on", !!st.bnet);
   $("bnetTxt").textContent = st.bnet ? "Battle.net running (hidden)" : "Battle.net offline";
-  $("ver").textContent = st.version ? "Launcher v" + st.version : "Launcher";
+  $("gear").title = st.version ? "Settings · Launcher v" + st.version : "Settings";
   $("account").classList.toggle("signed", !!st.account);
   $("accName").textContent = st.account || (st.installed === false ? "Set up first" : "Not signed in");
 
