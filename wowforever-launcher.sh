@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.2"
+VERSION="1.5.3"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -70,7 +70,7 @@ if has_gui; then
 fi
 
 say() { printf '\e[1;33m»\e[0m %s\n' "$*"; }
-log() { mkdir -p "$BASE"; printf '[%(%F %T)T] %s\n' -1 "$*" >>"$LOG"; }
+log() { [[ -d "$BASE" ]] || mkdir -p "$BASE"; printf '[%(%F %T)T] %s\n' -1 "$*" >>"$LOG"; }
 
 rotate_log() {   # keep the log small: Wine can be very chatty
     [[ -f "$LOG" ]] || return 0
@@ -536,16 +536,37 @@ find_proton_installed() {   # newest installed GE-Proton folder, if any (prints 
     ((${#ge[@]})) && newest_dir "${ge[@]}"
 }
 
+in_prefix() {   # in_prefix PID – does this process belong to OUR prefix? (bash only, no extra processes)
+    local e; local -a env
+    mapfile -d '' -t env <"/proc/$1/environ" 2>/dev/null || return 1
+    for e in "${env[@]}"; do
+        case "$e" in
+            "WINEPREFIX=$PREFIX"|"WINEPREFIX=$PREFIX/"|"WINEPREFIX=$PREFIX/pfx"|"WINEPREFIX=$PREFIX/pfx/"|"STEAM_COMPAT_DATA_PATH=$PREFIX")
+                return 0 ;;
+        esac
+    done
+    return 1
+}
+
 prefix_pids() {   # prefix_pids [regex] -> PIDs of Windows programs running in OUR prefix
     local rx="${1:-\\.exe}" pid
     for pid in $(pgrep -u "$UID" -f "$rx" 2>/dev/null); do
-        [[ -r "/proc/$pid/environ" ]] || continue
-        tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null \
-            | grep -qxF -e "WINEPREFIX=$PREFIX" -e "WINEPREFIX=$PREFIX/" \
-                        -e "WINEPREFIX=$PREFIX/pfx" -e "WINEPREFIX=$PREFIX/pfx/" \
-                        -e "STEAM_COMPAT_DATA_PATH=$PREFIX" \
-            && echo "$pid"
+        in_prefix "$pid" && echo "$pid"
     done
+}
+
+P_BNET=false; P_GAME=false
+prefix_state() {   # one pass over our processes -> P_BNET, P_GAME (used by the status poll)
+    P_BNET=false; P_GAME=false
+    local pid cmd; local -a argv
+    for pid in $(pgrep -u "$UID" -f '\.exe' 2>/dev/null); do
+        in_prefix "$pid" || continue
+        mapfile -d '' -t argv <"/proc/$pid/cmdline" 2>/dev/null || continue
+        cmd="${argv[*]}"
+        [[ "$cmd" =~ Battle\.net\.exe ]] && P_BNET=true
+        [[ "$cmd" =~ $GAME_RX ]] && P_GAME=true
+    done
+    return 0
 }
 
 game_running() { [[ -n "$(prefix_pids "$GAME_RX")" ]]; }
@@ -565,7 +586,7 @@ find_game_everywhere() {   # look for WoW Forever in the prefix, ~/Games and oth
         find "$PREFIX/drive_c" -maxdepth 6 -name windows -prune -o -type f -name .build.info -print 2>/dev/null
         [[ -d "$HOME/Games" ]] && find "$HOME/Games" -maxdepth 8 -name windows -prune -o -type f -name .build.info -print 2>/dev/null
         while IFS= read -r root; do
-            find "$root" -maxdepth 8 \( -name windows -o -name '.Trash*' -o -name lost+found -o -name shadercache \) -prune -o \
+            timeout 45 find "$root" -maxdepth 8 \( -name windows -o -name '.Trash*' -o -name lost+found -o -name shadercache \) -prune -o \
                  -type f -name .build.info -print 2>/dev/null
         done < <(mount_roots)
     } | while IFS= read -r f; do
@@ -576,12 +597,16 @@ find_game_everywhere() {   # look for WoW Forever in the prefix, ~/Games and oth
 find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the config
     [[ -n "$GAME_DIR" && -d "$GAME_DIR" ]] && { printf '%s' "$GAME_DIR"; return 0; }
     [[ -d "$PREFIX/drive_c" ]] || return 1
-    local d
+    # Not found a moment ago? Do not search the disk again on every status poll.
+    local d now stamp="$BASE/.no-game"
+    printf -v now '%(%s)T' -1
+    if [[ -f "$stamp" ]] && (( now - $(stat -c %Y "$stamp" 2>/dev/null || echo 0) < 30 )); then return 1; fi
     # The default place first, then any "World of Warcraft" folder in the prefix.
     d="$(find "$WOW_ROOT" -maxdepth 1 -mindepth 1 -type d -iname '_*forever*_' -print -quit 2>/dev/null)"
-    [[ -n "$d" ]] || d="$(find "$PREFIX/drive_c" -maxdepth 5 -type d -iname '_*forever*_' \
+    [[ -n "$d" ]] || d="$(find "$PREFIX/drive_c" -maxdepth 5 -name windows -prune -o -type d -iname '_*forever*_' \
                           -path '*World of Warcraft*' -print -quit 2>/dev/null)"
-    [[ -n "$d" ]] || return 1
+    if [[ -z "$d" ]]; then : >"$stamp" 2>/dev/null; return 1; fi
+    rm -f "$stamp"
     GAME_DIR="$d"; save_conf
     printf '%s' "$d"
 }
@@ -870,7 +895,7 @@ find_existing_bnet() {   # prefixes elsewhere that already contain Battle.net (o
     done
     # other drives: a bit deeper, skipping big game and system folders
     while IFS= read -r root; do
-        find "$root" -maxdepth 8 \( -name windows -o -name 'World of Warcraft' -o -name users -o -name common \
+        timeout 45 find "$root" -maxdepth 8 \( -name windows -o -name 'World of Warcraft' -o -name users -o -name common \
              -o -name shadercache -o -name '.Trash*' -o -name lost+found \) -prune -o \
              -type f -path '*/drive_c/Program Files*/Battle.net/Battle.net.exe' -print 2>/dev/null
     done < <(mount_roots)
@@ -885,7 +910,7 @@ do_install() {
     # Only one installation at a time (e.g. when Install is clicked twice).
     exec 9>"$BASE/install.lock"
     if has flock && ! flock -n 9; then notify "The installation is already running."; return 0; fi
-    local t; for t in curl tar python3 find pgrep; do has "$t" || fail "Missing program: $t"; done
+    local t; for t in curl tar python3 find pgrep timeout; do has "$t" || fail "Missing program: $t"; done
 
     say "$APP $VERSION – installation"
     progress "Preparing the installation…"
@@ -928,6 +953,7 @@ Choose No to install a separate, fresh Battle.net."; then
         download_progress "$BNET_SETUP_URL" "$CACHE/Battle.net-Setup.exe" "Downloading the Battle.net installer…" \
             || fail "Downloading the Battle.net installer failed."
 
+        progress "Read the message window, then click OK."
         info "The Battle.net installer will open in a moment.
 
 The first start can take a few minutes (Proton prepares the prefix and downloads the Steam Runtime). The launcher window shows what is happening.
@@ -1017,7 +1043,7 @@ Your existing Battle.net installation is kept:
 $PREFIX" || return 0
     fi
     do_stop quiet
-    rm -rf "$BASE"
+    rm -rf "$BASE" "$HOME"/.var/app/*/data/wowforever-launcher
     rm -f "$APPS/wowforever-launcher.desktop" "$APPS/wowforever-play.desktop" "$ICON" "$BIN"
     has update-desktop-database && update-desktop-database "$APPS" >/dev/null 2>&1
     info "The launcher has been removed."
@@ -1102,12 +1128,15 @@ import secrets
 import socketserver
 import subprocess
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("WOWFOREVER_BIN") or os.path.expanduser("~/.local/bin/wowforever")
 TOKEN = secrets.token_urlsafe(16)
+IDLE_LIMIT = 15 * 60          # no request for 15 minutes: the window is gone, stop
+last_seen = time.monotonic()
 
 # endpoint -> fixed argument list for `wowforever`. No user text is ever
 # passed to the shell, so the API cannot be used to run arbitrary commands.
@@ -1150,6 +1179,11 @@ def status():
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def setup(self):
+        global last_seen
+        last_seen = time.monotonic()
+        super().setup()
 
     # --- guards -------------------------------------------------------------
     def _host_ok(self):
@@ -1238,6 +1272,14 @@ def main():
     port = srv.server_address[1]
     # First line of stdout is the URL the launcher opens.
     print(f"http://127.0.0.1:{port}/?t={TOKEN}", flush=True)
+
+    def watchdog():
+        while True:
+            time.sleep(30)
+            if time.monotonic() - last_seen > IDLE_LIMIT:
+                srv.shutdown()
+                return
+    threading.Thread(target=watchdog, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -1769,6 +1811,13 @@ window.addEventListener("pagehide", () => {
   const c = $("fx"), ctx = c.getContext("2d");
   const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   let w = 0, h = 0, dpr = 1, parts = [], last = 0;
+  function sprite(rgb) {            // a soft glow drawn once, then reused
+    const s = document.createElement("canvas"); s.width = s.height = 64;
+    const g = s.getContext("2d"), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, "rgba(" + rgb + ",1)"); r.addColorStop(0.25, "rgba(" + rgb + ",.55)"); r.addColorStop(1, "rgba(" + rgb + ",0)");
+    g.fillStyle = r; g.fillRect(0, 0, 64, 64); return s;
+  }
+  const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255");
   function spawn(p, fresh) {
     p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
     p.r = 0.6 + Math.random() * 1.9; p.vy = 0.12 + Math.random() * 0.42; p.sway = Math.random() * 6.28;
@@ -1792,13 +1841,12 @@ window.addEventListener("pagehide", () => {
     for (const p of parts) {
       if (!still) { p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt; }
       if (p.y < -10) spawn(p, false);
-      const fade = Math.min(1, p.y / (h * 0.35)) * (0.6 + 0.4 * Math.sin(p.tw));
-      const col = p.blue ? "120,195,255" : "255,196,110";
-      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
-      g.addColorStop(0, "rgba(" + col + "," + (p.a * fade).toFixed(3) + ")");
-      g.addColorStop(1, "rgba(" + col + ",0)");
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 5, 0, 6.2832); ctx.fill();
+      const fade = Math.max(0, Math.min(1, p.y / (h * 0.35))) * (0.6 + 0.4 * Math.sin(p.tw));
+      const size = p.r * 10;
+      ctx.globalAlpha = p.a * fade;
+      ctx.drawImage(p.blue ? BLUE : GOLD, p.x - size / 2, p.y - size / 2, size, size);
     }
+    ctx.globalAlpha = 1;
   }
   window.addEventListener("resize", resize); resize(); requestAnimationFrame(draw);
 })();
@@ -1811,13 +1859,12 @@ setInterval(tick, 1000);
 __WOWUI_HTML__
 }
 
-do_status() {   # tiny JSON used by the launcher window
-    load_conf
-    local installed=false bnet=false gi=false game=false name
-    ready && installed=true
-    bnet_running && bnet=true
+do_status() {   # tiny JSON used by the launcher window (polled every 1–2.5 s: keep it cheap)
+    local installed=false gi=false name now
+    ready && installed=true          # ready() also reads the config
+    prefix_state                     # Battle.net / game running – one pass
     [[ -n "$(find_game_dir)" ]] && gi=true
-    game_running && game=true
+    printf -v now '%(%s)T' -1
     # Cheap on purpose: the window polls this every few seconds, so no GPU
     # tools are run here (they only run when the game is launched).
     name=""
@@ -1835,8 +1882,8 @@ do_status() {   # tiny JSON used by the launcher window
         fi
     fi
     printf '{"installed":%s,"bnet":%s,"game_installed":%s,"game":%s,"gpu_mode":"%s","gpu":"%s","optimize":"%s","hide_bnet":"%s","version":"%s","installing":%s,"progress":"%s","progress_pct":%s,"progress_since":%s,"now":%s}\n' \
-        "$installed" "$bnet" "$gi" "$game" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$VERSION" \
-        "$installing" "$ptext" "$ppct" "$psince" "$(date +%s)"
+        "$installed" "$P_BNET" "$gi" "$P_GAME" "$GPU_MODE" "$name" "$OPTIMIZE" "$HIDE_BNET" "$VERSION" \
+        "$installing" "$ptext" "$ppct" "$psince" "$now"
 }
 
 BROWSER_CMD=()

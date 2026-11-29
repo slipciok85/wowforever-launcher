@@ -9,12 +9,15 @@ import secrets
 import socketserver
 import subprocess
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("WOWFOREVER_BIN") or os.path.expanduser("~/.local/bin/wowforever")
 TOKEN = secrets.token_urlsafe(16)
+IDLE_LIMIT = 15 * 60          # no request for 15 minutes: the window is gone, stop
+last_seen = time.monotonic()
 
 # endpoint -> fixed argument list for `wowforever`. No user text is ever
 # passed to the shell, so the API cannot be used to run arbitrary commands.
@@ -57,6 +60,11 @@ def status():
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def setup(self):
+        global last_seen
+        last_seen = time.monotonic()
+        super().setup()
 
     # --- guards -------------------------------------------------------------
     def _host_ok(self):
@@ -145,6 +153,14 @@ def main():
     port = srv.server_address[1]
     # First line of stdout is the URL the launcher opens.
     print(f"http://127.0.0.1:{port}/?t={TOKEN}", flush=True)
+
+    def watchdog():
+        while True:
+            time.sleep(30)
+            if time.monotonic() - last_seen > IDLE_LIMIT:
+                srv.shutdown()
+                return
+    threading.Thread(target=watchdog, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

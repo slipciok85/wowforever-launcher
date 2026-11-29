@@ -519,6 +519,13 @@ window.addEventListener("pagehide", () => {
   const c = $("fx"), ctx = c.getContext("2d");
   const still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   let w = 0, h = 0, dpr = 1, parts = [], last = 0;
+  function sprite(rgb) {            // a soft glow drawn once, then reused
+    const s = document.createElement("canvas"); s.width = s.height = 64;
+    const g = s.getContext("2d"), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, "rgba(" + rgb + ",1)"); r.addColorStop(0.25, "rgba(" + rgb + ",.55)"); r.addColorStop(1, "rgba(" + rgb + ",0)");
+    g.fillStyle = r; g.fillRect(0, 0, 64, 64); return s;
+  }
+  const GOLD = sprite("255,196,110"), BLUE = sprite("120,195,255");
   function spawn(p, fresh) {
     p.x = Math.random() * w; p.y = fresh ? Math.random() * h : h + 10;
     p.r = 0.6 + Math.random() * 1.9; p.vy = 0.12 + Math.random() * 0.42; p.sway = Math.random() * 6.28;
@@ -542,13 +549,12 @@ window.addEventListener("pagehide", () => {
     for (const p of parts) {
       if (!still) { p.y -= p.vy * dt; p.sway += 0.02 * dt; p.x += Math.sin(p.sway) * 0.25 * dt; p.tw += 0.05 * dt; }
       if (p.y < -10) spawn(p, false);
-      const fade = Math.min(1, p.y / (h * 0.35)) * (0.6 + 0.4 * Math.sin(p.tw));
-      const col = p.blue ? "120,195,255" : "255,196,110";
-      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
-      g.addColorStop(0, "rgba(" + col + "," + (p.a * fade).toFixed(3) + ")");
-      g.addColorStop(1, "rgba(" + col + ",0)");
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 5, 0, 6.2832); ctx.fill();
+      const fade = Math.max(0, Math.min(1, p.y / (h * 0.35))) * (0.6 + 0.4 * Math.sin(p.tw));
+      const size = p.r * 10;
+      ctx.globalAlpha = p.a * fade;
+      ctx.drawImage(p.blue ? BLUE : GOLD, p.x - size / 2, p.y - size / 2, size, size);
     }
+    ctx.globalAlpha = 1;
   }
   window.addEventListener("resize", resize); resize(); requestAnimationFrame(draw);
 })();
