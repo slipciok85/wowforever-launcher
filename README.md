@@ -17,7 +17,9 @@
 
 ---
 
-![WoW Forever Launcher window](assets/screenshot.png)
+<p align="center">
+  <img src="assets/screenshot.png" width="620" alt="WoW Forever Launcher window">
+</p>
 
 ## Features
 
