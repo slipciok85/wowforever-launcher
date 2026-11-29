@@ -27,6 +27,8 @@ ACTIONS = {
     "install": ["install"],
     "use":     ["use"],
     "log":     ["log"],
+    "background":       ["background"],
+    "background_reset": ["background", "--remove"],
 }
 
 
@@ -91,6 +93,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except OSError:
                 return self._send(500, "ui missing")
+        if u.path == "/background":
+            # A background picture the user chose ("wowforever background <file>").
+            for ext, ctype in (("jpg", "image/jpeg"), ("jpeg", "image/jpeg"),
+                               ("png", "image/png"), ("webp", "image/webp")):
+                p = os.path.join(HERE, "background." + ext)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), ctype)
+            return self._send(404, "no background")
         if u.path == "/game-logo":
             # A logo the user placed themselves ("wowforever logo <file>").
             for ext, ctype in (("png", "image/png"), ("jpg", "image/jpeg"),

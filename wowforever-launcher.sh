@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.5.0"
+VERSION="1.5.1"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -1016,6 +1016,7 @@ $APP $VERSION
   wowforever menu         Simple text/KDE menu instead of the window
   wowforever logo <img>   Set your own game logo for the window (png/jpg/webp/svg)
   wowforever use [folder] Use an existing Battle.net or game folder (also on other drives)
+  wowforever background [image|--remove]   Your own background picture for the window
   wowforever play         Start WoW Forever right away
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
@@ -1065,6 +1066,8 @@ ACTIONS = {
     "install": ["install"],
     "use":     ["use"],
     "log":     ["log"],
+    "background":       ["background"],
+    "background_reset": ["background", "--remove"],
 }
 
 
@@ -1129,6 +1132,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except OSError:
                 return self._send(500, "ui missing")
+        if u.path == "/background":
+            # A background picture the user chose ("wowforever background <file>").
+            for ext, ctype in (("jpg", "image/jpeg"), ("jpeg", "image/jpeg"),
+                               ("png", "image/png"), ("webp", "image/webp")):
+                p = os.path.join(HERE, "background." + ext)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(), ctype)
+            return self._send(404, "no background")
         if u.path == "/game-logo":
             # A logo the user placed themselves ("wowforever logo <file>").
             for ext, ctype in (("png", "image/png"), ("jpg", "image/jpeg"),
@@ -1239,12 +1251,25 @@ __WOWUI_PY__
 
   /* ---- hero ---- */
   .hero{flex:1;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+  .bg{position:absolute;inset:0;background-size:cover;background-position:right center;opacity:0;
+    transition:opacity .6s ease}
+  .hero.has-bg .bg{opacity:1}
+  /* darken only where text sits: left (title), bottom (buttons) and a touch at the top */
+  .bg-shade{position:absolute;inset:0;display:none;
+    background:
+      linear-gradient(90deg,rgba(8,11,17,.78) 0%,rgba(8,11,17,.45) 30%,rgba(8,11,17,0) 55%),
+      linear-gradient(0deg,rgba(8,11,17,.92) 0%,rgba(8,11,17,.55) 22%,rgba(8,11,17,0) 45%),
+      linear-gradient(180deg,rgba(8,11,17,.45) 0%,rgba(8,11,17,0) 18%)}
+  .hero.has-bg .bg-shade{display:block}
+  .hero.has-bg .art{place-items:center start;padding:3% 6% 170px 5%}
+  .hero.has-bg .logo-text{text-align:left;text-shadow:0 3px 18px rgba(0,0,0,.75)}
+  .hero.has-bg .logo-text b{padding-left:0}
+  .hero.has-bg #gameLogo{max-width:min(46%,560px)}
+  .hero.has-bg .title p{color:#c9d1de;text-shadow:0 2px 10px rgba(0,0,0,.8)}
   .art{position:absolute;inset:0;display:grid;place-items:center;padding:3% 6% 160px;pointer-events:none}
   #gameLogo{max-width:min(78%,760px);max-height:62%;object-fit:contain;
     filter:drop-shadow(0 16px 44px rgba(0,0,0,.6))}
   .logo-text{text-align:center;font-family:Georgia,"Times New Roman",serif;line-height:1}
-  .logo-text .crest{display:block;margin:0 auto 18px;width:min(30vh,250px);height:auto;
-    filter:drop-shadow(0 14px 36px rgba(0,0,0,.65)) drop-shadow(0 0 30px rgba(95,212,255,.12))}
   .logo-text span{display:block;font-size:clamp(26px,4vw,44px);letter-spacing:1.5px;margin-bottom:4px;
     background:linear-gradient(180deg,#fff1cc,#e8c278 60%,#b8862e);
     -webkit-background-clip:text;background-clip:text;color:transparent}
@@ -1429,82 +1454,11 @@ __WOWUI_PY__
     </header>
 
     <div class="hero">
+      <div class="bg" id="bg"></div>
+      <div class="bg-shade"></div>
       <div class="art">
         <img id="gameLogo" src="/game-logo" alt="World of Warcraft: Forever">
         <div class="logo-text" id="logoText" hidden>
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" class="crest" aria-hidden="true">
-  <defs>
-    <linearGradient id="hBronze" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f6dc9a"/><stop offset=".35" stop-color="#c9933a"/>
-      <stop offset=".7" stop-color="#8a5a1c"/><stop offset="1" stop-color="#4a2e0c"/>
-    </linearGradient>
-    <linearGradient id="hBronzeEdge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffefc2"/><stop offset=".5" stop-color="#a8742a"/><stop offset="1" stop-color="#3a230a"/>
-    </linearGradient>
-    <radialGradient id="hField" cx="50%" cy="35%" r="75%">
-      <stop offset="0" stop-color="#2f5e8f"/><stop offset=".55" stop-color="#173456"/><stop offset="1" stop-color="#0a1626"/>
-    </radialGradient>
-    <linearGradient id="hBlade" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#8d9bb0"/><stop offset=".45" stop-color="#f4f8ff"/>
-      <stop offset=".55" stop-color="#c9d3e2"/><stop offset="1" stop-color="#5d6a80"/>
-    </linearGradient>
-    <radialGradient id="hGem" cx="40%" cy="35%" r="65%">
-      <stop offset="0" stop-color="#e6fbff"/><stop offset=".35" stop-color="#5fd4ff"/>
-      <stop offset=".8" stop-color="#1679c9"/><stop offset="1" stop-color="#0b3c6e"/>
-    </radialGradient>
-    <radialGradient id="hGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0" stop-color="#5fd4ff" stop-opacity=".75"/><stop offset="1" stop-color="#5fd4ff" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-
-  <!-- feathered wings behind the shield -->
-  <g stroke="#3a230a" stroke-width="1.8" stroke-linejoin="round">
-    <g fill="url(#hBronze)">
-      <path d="M66 62 C40 52 16 58 4 80 C24 76 42 78 58 86 Z"/>
-      <path d="M62 84 C38 80 18 90 8 112 C28 104 46 104 60 108 Z"/>
-      <path d="M62 106 C42 106 26 118 20 138 C36 128 52 126 64 128 Z"/>
-      <path d="M190 62 C216 52 240 58 252 80 C232 76 214 78 198 86 Z"/>
-      <path d="M194 84 C218 80 238 90 248 112 C228 104 210 104 196 108 Z"/>
-      <path d="M194 106 C214 106 230 118 236 138 C220 128 204 126 192 128 Z"/>
-    </g>
-    <g fill="none" stroke="#ffe6a8" stroke-opacity=".5" stroke-width="1.2">
-      <path d="M58 70 C40 66 24 70 14 78"/><path d="M56 92 C40 90 26 96 18 106"/><path d="M58 114 C44 114 34 120 28 130"/>
-      <path d="M198 70 C216 66 232 70 242 78"/><path d="M200 92 C216 90 230 96 238 106"/><path d="M198 114 C212 114 222 120 228 130"/>
-    </g>
-  </g>
-
-  <!-- shield: bronze rim -->
-  <path d="M128 22 L210 48 C210 128 186 190 128 234 C70 190 46 128 46 48 Z"
-        fill="url(#hBronzeEdge)" stroke="#2a1806" stroke-width="3" stroke-linejoin="round"/>
-  <!-- shield: field -->
-  <path d="M128 38 L196 59 C195 128 175 180 128 216 C81 180 61 128 60 59 Z"
-        fill="url(#hField)" stroke="#e0b25a" stroke-width="2" stroke-opacity=".55"/>
-  <!-- rim highlight -->
-  <path d="M128 26 L206 51" stroke="#fff3cf" stroke-opacity=".7" stroke-width="2" fill="none"/>
-  <path d="M128 26 L50 51" stroke="#fff3cf" stroke-opacity=".45" stroke-width="2" fill="none"/>
-  <!-- rim rivets -->
-  <g fill="#ffe6a8" stroke="#5a3a10" stroke-width="1">
-    <circle cx="128" cy="31" r="4"/><circle cx="203" cy="55" r="3.5"/><circle cx="53" cy="55" r="3.5"/>
-    <circle cx="196" cy="118" r="3.2"/><circle cx="60" cy="118" r="3.2"/><circle cx="128" cy="225" r="3.5"/>
-  </g>
-
-  <!-- arcane glow behind crossguard -->
-  <circle cx="128" cy="108" r="40" fill="url(#hGlow)"/>
-
-  <!-- sword -->
-  <path d="M120 112 L136 112 L134 190 L128 204 L122 190 Z" fill="url(#hBlade)" stroke="#2c3442" stroke-width="1.5"/>
-  <path d="M128 114 L128 198" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2"/>
-  <!-- grip + pommel -->
-  <rect x="123" y="66" width="10" height="34" rx="3" fill="#4a2e14" stroke="#24160a" stroke-width="1.5"/>
-  <path d="M123 74 h10 M123 82 h10 M123 90 h10" stroke="#c9933a" stroke-width="1.6"/>
-  <circle cx="128" cy="60" r="8" fill="url(#hBronze)" stroke="#2a1806" stroke-width="1.5"/>
-  <!-- crossguard -->
-  <path d="M84 104 C96 98 110 100 128 100 C146 100 160 98 172 104 C164 110 150 114 128 114 C106 114 92 110 84 104 Z"
-        fill="url(#hBronze)" stroke="#2a1806" stroke-width="2" stroke-linejoin="round"/>
-  <!-- gem -->
-  <circle cx="128" cy="107" r="10.5" fill="url(#hGem)" stroke="#f6dc9a" stroke-width="2.2"/>
-  <circle cx="124.5" cy="103.5" r="3" fill="#ffffff" opacity=".85"/>
-</svg>
           <span>World of Warcraft</span><b>Forever</b>
         </div>
       </div>
@@ -1564,6 +1518,10 @@ __WOWUI_PY__
         <span>Already have Battle.net or WoW Forever on another drive? Pick its folder — nothing is downloaded again.</span></button>
       <button class="set-item" id="setUpdate"><b>Update the launcher</b>
         <span>Get the newest version from GitHub.</span></button>
+      <button class="set-item" id="setBg"><b>Choose a background image…</b>
+        <span>Use your own picture behind the launcher. It stays on your computer.</span></button>
+      <button class="set-item" id="setBgReset"><b>Remove the background image</b>
+        <span>Back to the plain dark look.</span></button>
       <button class="set-item" id="setLog"><b>Open the log</b>
         <span>Details for troubleshooting.</span></button>
     </div>
@@ -1685,6 +1643,17 @@ $("setClose").onclick = () => setDlg.close();
 $("setUse").onclick = () => { setDlg.close(); api("use"); };
 $("setUpdate").onclick = () => { setDlg.close(); api("update"); };
 $("setLog").onclick = () => { setDlg.close(); api("log"); };
+$("setBg").onclick = async () => { setDlg.close(); await api("background"); setTimeout(loadBackground, 600); };
+$("setBgReset").onclick = async () => { setDlg.close(); await api("background_reset"); setTimeout(loadBackground, 600); };
+
+// Background picture the user chose (served from their own computer).
+function loadBackground() {
+  const img = new Image(), url = "/background?v=" + Date.now();
+  img.onload = () => { $("bg").style.backgroundImage = "url('" + url + "')"; $("bg").parentElement.classList.add("has-bg"); };
+  img.onerror = () => { $("bg").style.backgroundImage = ""; $("bg").parentElement.classList.remove("has-bg"); };
+  img.src = url;
+}
+loadBackground();
 
 // Close the local server when the window closes.
 window.addEventListener("pagehide", () => {
@@ -1938,6 +1907,33 @@ Delete it to free the space? Your other installation is not touched."; then
     fi
 }
 
+pick_image() {   # image chooser (zenity / kdialog); prints the file
+    case "$GUI" in
+        zenity)  zenity --file-selection --title="Choose a background image" \
+                     --file-filter="Images | *.jpg *.jpeg *.png *.webp *.JPG *.PNG" 2>/dev/null ;;
+        kdialog) kdialog --title "$APP" --getopenfilename "$HOME" "image/jpeg image/png image/webp" 2>/dev/null ;;
+        *)       return 1 ;;
+    esac
+}
+
+do_background() {   # wowforever background [image | --remove]
+    local src="${1:-}"
+    if [[ "$src" == --remove ]]; then
+        rm -f "$UI_DIR"/background.*; log "background removed"; return 0
+    fi
+    if [[ -z "$src" ]]; then
+        src="$(pick_image)" || return 0
+        [[ -n "$src" ]] || return 0
+    fi
+    [[ -f "$src" ]] || fail "Image not found: $src"
+    local ext="${src##*.}"; ext="${ext,,}"
+    case "$ext" in jpg|jpeg|png|webp) ;; *) fail "Use a jpg, png or webp image." ;; esac
+    mkdir -p "$UI_DIR"
+    rm -f "$UI_DIR"/background.*
+    cp -f "$src" "$UI_DIR/background.$ext" || fail "Could not copy the image."
+    log "background set: $src"
+}
+
 do_logo() {   # wowforever logo <image>   (your own logo shown in the window)
     local src="${1:-}"
     [[ -n "$src" && -f "$src" ]] || fail "Usage: wowforever logo <image file: png, jpg, webp or svg>"
@@ -1955,6 +1951,7 @@ case "${1:-ui}" in
     status)    do_status ;;
     logo)      shift; do_logo "$@" ;;
     use)       shift; do_use "$@" ;;
+    background|bg) shift; do_background "$@" ;;
     play)      do_play ;;
     bnet)      do_bnet ;;
     addons)    do_addons ;;

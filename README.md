@@ -22,7 +22,8 @@
 ## Features
 
 - **Battle.net-style launcher window**: A clean dark window with a big **Play** button, GPU/optimization toggles and live status. Your Blizzard password is only ever entered in the real Battle.net window — the launcher never sees or stores it. Needs nothing but Python 3 (already on Bazzite); opens as an app window in your default browser when it is Chromium-based (Brave, Chrome, Chromium, Edge, Vivaldi, Opera…), otherwise in a normal browser window.
-- **Your own game logo**: By default the window shows the launcher's own crest and the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
+- **Your own background picture**: ⚙ Settings → *Choose a background image…* (or `wowforever background /path/to/image.jpg`). The picture stays on your computer; the launcher darkens it only where text sits, so everything stays readable.
+- **Your own game logo**: By default the window shows the game's name. Point it at an image you own and it shows that instead — `wowforever logo /path/to/logo.png` (png, jpg, webp or svg). The launcher ships no game artwork; you supply your own.
 - **Installs everything from scratch**: Downloads [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), creates its own prefix and installs Battle.net. Any Proton already on your system is used first – GE-Proton, builds from ProtonPlus/ProtonUp-Qt, or Steam's own Proton (also on other drives) – so usually nothing has to be downloaded.
 - **Reuses an existing Battle.net and game**: Already have Battle.net from Lutris, Steam, Bottles, Heroic or Faugus – also on another drive? The launcher finds it and asks whether to use it, so nothing is downloaded again. You can also pick the folder yourself: ⚙ Settings → *Use an existing Battle.net or game folder*, or `wowforever use /path/to/folder`.
 - **One-click play**: The **WoW Forever** shortcut starts Battle.net in the background with your saved login and launches the game straight away (`--exec="launch WoWF"`).
@@ -70,6 +71,7 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever` | Open the launcher window (runs the installation on first start) |
 | `wowforever menu` | Simple KDE/terminal menu instead of the window |
 | `wowforever use [folder]` | Use an existing Battle.net or WoW folder (also on another drive) |
+| `wowforever background [img\|--remove]` | Your own background picture for the window |
 | `wowforever logo <img>` | Show your own game logo in the window (png/jpg/webp/svg) |
 | `wowforever play` | Start WoW Forever right away |
 | `wowforever bnet` | Open Battle.net (sign-in, updates, settings) |
