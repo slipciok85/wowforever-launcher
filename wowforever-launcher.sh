@@ -13,7 +13,7 @@
 set -uo pipefail
 
 APP="WoW Forever Launcher"
-VERSION="1.7.2"
+VERSION="1.7.3"
 PRODUCT_CODE="WoWF"                       # Battle.net code for WoW Forever
 REPO_RAW="https://raw.githubusercontent.com/slipciok85/wowforever-launcher/main/wowforever-launcher.sh"
 
@@ -45,7 +45,7 @@ set_paths
 BNET_SETUP_URL="https://www.battle.net/download/getInstallerForGame?os=win&locale=enUS&version=LIVE&gameProgram=BATTLENET_APP"
 
 GAME_RX='[Ww]ow[A-Za-z0-9_-]*\.exe'       # Wow.exe, WowClassic.exe, … (game client)
-GAME_START_TIMEOUT=300                     # seconds to wait for the game to appear
+GAME_START_TIMEOUT=420                     # seconds to wait for the game to appear
 INSTALL_TIMEOUT=$((60 * 60))               # seconds to wait for the Battle.net setup
 
 UMU=""
@@ -535,9 +535,26 @@ in_prefix() {   # in_prefix PID – does this process belong to OUR prefix? (bas
     return 1
 }
 
+proc_exe() {   # proc_exe PID -> file name of the Windows program the process IS (not just mentions)
+    # Wine shows a program as "C:\\…\\Wow.exe args" in argv[0]. Helper processes
+    # (umu-run, Proton, steam.exe) only carry the game path as an argument and
+    # must not count as "the game is running".
+    local -a argv; local a0
+    mapfile -d '' -t argv <"/proc/$1/cmdline" 2>/dev/null || return 1
+    a0="${argv[0]:-}"
+    shopt -s nocasematch
+    [[ "$a0" == *.exe* ]] || { shopt -u nocasematch; return 1; }
+    a0="${a0%%.[eE][xX][eE]*}.exe"
+    shopt -u nocasematch
+    a0="${a0##*[\\/]}"
+    printf '%s' "$a0"
+}
+
 prefix_pids() {   # prefix_pids [regex] -> PIDs of Windows programs running in OUR prefix
-    local rx="${1:-\\.exe}" pid
-    for pid in $(pgrep -u "$UID" -f "$rx" 2>/dev/null); do
+    local rx="${1:-.*\\.exe}" pid exe
+    for pid in $(pgrep -u "$UID" -f '\.exe' 2>/dev/null); do
+        exe="$(proc_exe "$pid")" || continue
+        [[ "$exe" =~ ^($rx)$ ]] || continue
         in_prefix "$pid" && echo "$pid"
     done
 }
@@ -545,13 +562,13 @@ prefix_pids() {   # prefix_pids [regex] -> PIDs of Windows programs running in O
 P_BNET=false; P_GAME=false
 prefix_state() {   # one pass over our processes -> P_BNET, P_GAME (used by the status poll)
     P_BNET=false; P_GAME=false
-    local pid cmd; local -a argv
+    local pid exe
     for pid in $(pgrep -u "$UID" -f '\.exe' 2>/dev/null); do
+        exe="$(proc_exe "$pid")" || continue
+        [[ "$exe" =~ ^(Battle\.net\.exe|$GAME_RX)$ ]] || continue
         in_prefix "$pid" || continue
-        mapfile -d '' -t argv <"/proc/$pid/cmdline" 2>/dev/null || continue
-        cmd="${argv[*]}"
-        [[ "$cmd" =~ Battle\.net\.exe ]] && P_BNET=true
-        [[ "$cmd" =~ $GAME_RX ]] && P_GAME=true
+        [[ "$exe" == Battle.net.exe ]] && P_BNET=true
+        [[ "$exe" =~ ^($GAME_RX)$ ]] && P_GAME=true
     done
     return 0
 }
@@ -601,47 +618,9 @@ find_game_dir() {   # WoW Forever folder (e.g. "_forever_"), remembered in the c
 # ----------------------------------------------------------------------------
 #  Actions
 # ----------------------------------------------------------------------------
-game_exe() {   # the WoW Forever client .exe in the game folder (largest Wow*.exe)
-    local d f best="" size max=0
-    d="$(find_game_dir)" || return 1
-    shopt -s nullglob nocaseglob
-    for f in "$d"/wow*.exe; do
-        case "${f##*/}" in *[Ll]auncher*|*[Ee]rror*|*[Cc]rash*) continue ;; esac
-        size="$(stat -c %s "$f" 2>/dev/null || echo 0)"
-        (( size > max )) && { max="$size"; best="$f"; }
-    done
-    shopt -u nullglob nocaseglob
-    [[ -n "$best" ]] && printf '%s' "$best"
-}
-
 game_uid() {   # Battle.net product id of the game folder (e.g. from .flavor.info)
     local d; d="$(find_game_dir)" || return 1
     [[ -f "$d/.flavor.info" ]] && sed -n '2{s/[[:space:]]//g;p}' "$d/.flavor.info"
-}
-
-start_game_direct() {   # start the client ourselves; it signs in through the running Battle.net
-    local exe uid; exe="$(game_exe)" || return 1
-    [[ -n "$exe" ]] || return 1
-    uid="$(game_uid)"
-    log "play: starting the game client directly: ${exe##*/} (uid: ${uid:-?})"
-    local -a args=(-launcherlogin)
-    [[ -n "$uid" ]] && args+=(-uid "$uid")
-    RUN_WRAP=${1:-1} GPU_NO_WRAP=${2:-0} run_win "$exe" "${args[@]}" &
-    disown 2>/dev/null
-}
-
-do_direct() {   # wowforever direct – start the game client directly (Battle.net must run, signed in)
-    load_conf
-    ready || { echo "Not set up yet – run: wowforever install"; return 1; }
-    bnet_running || { echo "Battle.net is not running – starting it hidden first…"
-                      RUN_WRAP=0 run_win "$BNET_EXE" --autostarted & disown 2>/dev/null; sleep 20; }
-    local exe; exe="$(game_exe)"
-    [[ -n "$exe" ]] || { echo "WoW Forever client not found (folder: $(find_game_dir || echo '?'))"; return 1; }
-    echo "Client: $exe"
-    echo "Product: $(game_uid || true)"
-    start_game_direct
-    for ((i = 0; i < 30; i++)); do game_running && { echo "The game is running."; return 0; }; sleep 2; done
-    echo "The game did not appear within 60 s – see: wowforever log"
 }
 
 bnet_cfg_dir() {   # Battle.net's settings folder inside the prefix (prints it)
@@ -829,19 +808,21 @@ do_play() {
     # Try the full set-up first; if Proton/umu gives up within seconds, try again
     # without the dedicated-GPU wrapper and without GameMode (the usual suspects).
     # Signed in: start Battle.net minimized (no window at all).
+    # Signed in: Battle.net's windows are kept minimized (no --autostarted:
+    # Battle.net may then ignore the launch request).
     local -a hidden=()
-    [[ -n "$(bnet_account)" ]] && hidden=(--autostarted)
+    [[ -n "$(bnet_account)" ]] && hidden=(1)
     # Battle.net still flashes its "Logging in" window and may open its main
     # window; with a saved login neither is needed, so keep them minimized.
     (( ${#hidden[@]} )) && bnet_hide_start $((GAME_START_TIMEOUT + 60))
     local attempt pid rc i started=0
     for attempt in full plain; do
         if [[ $attempt == full ]]; then
-            RUN_WRAP=1 run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" & pid=$!
+            RUN_WRAP=1 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
         else
             log "play: retrying without the GPU wrapper tool and GameMode (still on the dedicated GPU)"
             play_state starting "Starting again with simpler settings…"
-            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" & pid=$!
+            GPU_NO_WRAP=1 RUN_WRAP=0 run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" & pid=$!
         fi
         for ((i = 0; i < 25; i++)); do
             sleep 1
@@ -863,10 +844,10 @@ do_play() {
     # Battle.net often updates itself on start and restarts without the launch
     # request, or closes on its own. Keep it going, hidden, and ask it again:
     #  - Battle.net gone  -> start it again (hidden) with the launch request
-    #  - running, no game -> send the launch request again every 40 s
+    #  - running, no game -> ask again / start the client ourselves (see below)
     #  - only after that  -> show its window (sign-in expired, a question…)
     local wrap=1 nowrap=0; [[ $attempt == plain ]] && { wrap=0; nowrap=1; }
-    local restarts=0 asks=0 shown=0 gone=0 since=0 direct=0
+    local restarts=0 step=0 gone=0 since=0
     for ((i = 0; i < GAME_START_TIMEOUT; i += 2)); do
         game_running && break
         sleep 2; (( since += 2 ))
@@ -878,36 +859,38 @@ do_play() {
                 (( restarts++ )); gone=0; since=0
                 log "play: Battle.net is not running – starting it again (hidden, try $restarts)"
                 play_state starting "Starting Battle.net again…"
-                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" &
+                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="launch $PRODUCT_CODE" &
                 disown 2>/dev/null
             fi
             continue
         fi
         gone=0
-        # Battle.net is up but did not start the game (it often just opens the
-        # game page): start the client ourselves – it signs in through Battle.net.
-        if (( since >= 20 && ! direct && ! shown )); then
-            direct=1; since=0
-            play_state starting "Starting the game…"
-            start_game_direct "$wrap" "$nowrap" || log "play: game client not found for a direct start"
-        elif (( since >= 40 && asks < 2 && ! shown )); then
-            (( asks++ )); since=0
-            log "play: no game yet – asking Battle.net again (hidden, try $asks)"
-            play_state starting "Asking Battle.net to start the game…"
-            RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" "${hidden[@]}" --exec="launch $PRODUCT_CODE" &
-            disown 2>/dev/null
-        elif (( since >= 40 && asks >= 2 && ! shown )); then
-            # Still nothing: Battle.net probably needs you (sign-in, update question).
-            log "play: no game after asking twice – showing Battle.net"
-            bnet_hide_stop
-            play_state starting "Battle.net needs you (sign-in or update) – its window is open."
-            run_win "$BNET_EXE" & disown 2>/dev/null; shown=1
-        fi
+        # Battle.net is up but no game yet. It may still be signing in or
+        # updating, or it only opened the game page. 40 s apart:
+        #   1. ask again ("launch WoWF")   2. ask by product id ("launch_uid …")
+        #   3. show Battle.net – it needs you (sign-in, update question)
+        (( since >= 40 )) || continue
+        since=0; (( step++ ))
+        case $step in
+            1|2)
+                local req="launch $PRODUCT_CODE" uid
+                if (( step == 2 )); then uid="$(game_uid)"; [[ -n "$uid" ]] && req="launch_uid $uid"; fi
+                log "play: no game yet – asking Battle.net again: $req"
+                play_state starting "Waiting for Battle.net to start the game…"
+                RUN_WRAP=$wrap GPU_NO_WRAP=$nowrap run_win "$BNET_EXE" --exec="$req" &
+                disown 2>/dev/null ;;
+            3)
+                log "play: still no game – showing Battle.net"
+                bnet_hide_stop
+                play_state starting "Battle.net needs you – press Play there if it does not start."
+                run_win "$BNET_EXE" & disown 2>/dev/null ;;
+        esac
     done
     bnet_hide_stop
     if game_running; then
         play_state clear
-        log "game started"
+        local gp; gp="$(prefix_pids "$GAME_RX" | head -n1)"
+        log "game started: $(proc_exe "$gp") (pid $gp)"
         perf_profile_on
         while game_running; do sleep 5; done
         perf_profile_off
@@ -1353,7 +1336,6 @@ $APP $VERSION
   wowforever use [folder] Use an existing Battle.net or game folder (also on other drives)
   wowforever background [image|--remove]   Your own background picture for the window
   wowforever play         Start WoW Forever right away
-  wowforever direct       Start the game client directly (Battle.net running and signed in)
   wowforever bnet         Open Battle.net
   wowforever addons       Open the Interface/AddOns folder
   wowforever stop         Close Battle.net and the game
@@ -2264,7 +2246,6 @@ case "${1:-ui}" in
     use)       shift; do_use "$@" ;;
     background|bg) shift; do_background "$@" ;;
     play)      do_play ;;
-    direct)    load_conf; do_direct ;;
     bnet)      shift; do_bnet "$@" ;;
     addons)    do_addons ;;
     stop)      do_stop ;;

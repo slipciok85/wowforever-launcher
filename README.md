@@ -32,7 +32,7 @@
 - **Small launcher window** (kdialog on KDE, zenity on GNOME) with Play, Open Battle.net, AddOns folder, Close Battle.net & game, Log and Uninstall.
 - **Steam Gaming Mode**: Add the **WoW Forever** shortcut as a non-Steam game. Started from Steam it skips the window and plays right away; the launcher stays attached while the game runs, so Steam shows the correct playing status.
 - **Dedicated GPU, always**: Always on. On laptops and dual-GPU PCs, the game is launched on the discrete GPU automatically (via `cardwire` on Bazzite, `switcherooctl` on other distributions, or NVIDIA PRIME / `DRI_PRIME` as a fallback).
-- **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Battle.net always starts hidden; its window only appears when you need to sign in. With a saved login, its "Logging in" and main windows are kept minimized while the game starts. If Battle.net closes or updates itself first, the launcher starts it again in the background; if it only opens the game page, the launcher starts the game client itself (it signs in through the running Battle.net). The launcher window closes itself once the game runs, and a spinning ring on the Play button shows when it is busy.
+- **Battle.net out of the way**: Once the game has started, Battle.net closes itself (its own *When I launch a game → Exit Battle.net completely* setting, which also avoids crashes under Proton). Battle.net always starts hidden; its window only appears when you need to sign in. With a saved login, its "Logging in" and main windows are kept minimized while the game starts. If Battle.net closes or updates itself first, the launcher starts it again in the background, and if the game still has not started it asks Battle.net again. The launcher window closes itself once the game runs, and a spinning ring on the Play button shows when it is busy.
 - **Gaming optimizations, always on**: NTSYNC when the kernel has it, Feral GameMode, a persistent shader cache, NVAPI (DLSS/Reflex) on NVIDIA, and the *performance* power profile held only while the game runs.
 - **Self-updating**: `wowforever update` pulls the newest launcher straight from GitHub.
 - **Your password stays with Blizzard**: The launcher never sees or stores your login data. You sign in once in the official Battle.net app and tick *Remember me*.
@@ -77,7 +77,6 @@ In Desktop Mode, open Steam → **Games → Add a Non-Steam Game to My Library�
 | `wowforever background [img\|--remove]` | Your own background picture for the window |
 | `wowforever logo <img>` | Show your own game logo in the window (png/jpg/webp/svg) |
 | `wowforever play` | Start WoW Forever right away |
-| `wowforever direct` | Start the game client directly while Battle.net runs (if Battle.net only opens the game page) |
 | `wowforever bnet` | Open Battle.net (sign-in, updates, settings) |
 | `wowforever addons` | Open the `Interface/AddOns` folder |
 | `wowforever stop` | Close Battle.net and the game |
